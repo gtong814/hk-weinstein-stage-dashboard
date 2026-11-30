@@ -79,6 +79,6 @@ jobs:
             echo "No changes to commit."
           else
             git commit -m "chore(scan): update HK Stock Connect Weinstein scan ($(date +'%Y-%m-%d %H:%M HKT'))"
-            git pull --rebase origin "${{ github.ref_name }}"
+            git pull --rebase -X ours origin "${{ github.ref_name }}"
             git push origin "${{ github.ref_name }}"
           fi
