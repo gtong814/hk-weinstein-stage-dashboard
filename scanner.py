@@ -1,793 +1,874 @@
-import html
 import json
 import math
 import os
-import re
 import time
-from datetime import datetime, timedelta
-from typing import Any, Dict, List, Tuple
+from datetime import datetime, timezone, timedelta
+from typing import Any, Dict, List, Optional, Tuple
+
 import numpy as np
 import pandas as pd
-import requests
 import yfinance as yf
 
+try:
+    import akshare as ak
+    HAS_AKSHARE = True
+except ImportError:
+    HAS_AKSHARE = False
 
-UNIVERSE_CACHE_FILE = "hk_connect_universe.json"
+# ==============================================================================
+# 1. 量化紀律與四階段判定參數設定
+# ==============================================================================
+DISCIPLINE_CONFIG = {
+    "sma200_slope_min": -1.0,    # 200D斜率最低容忍值 (%)，低於此值視為年線仍向下
+    "bias50_gold_min": 2.0,      # 50D乖離黃金起漲下限 (%)
+    "bias50_gold_max": 8.0,      # 50D乖離黃金起漲上限 (%)
+    "bias50_ban_max": 12.0,      # 50D乖離嚴禁追高紅線 (%)
+    "vol_weak_max": 1.2,         # 無量虛破上限 (倍)
+    "vol_ideal_min": 1.5,        # 健康放量下限 (倍)
+    "vol_ideal_max": 3.5,        # 健康放量上限 (倍)
+    "vol_blowoff_min": 5.0,      # 天量派發警戒線 (倍)
+}
 
-# 僅在首次運行且所有外部網絡均斷開時才啟用的緊急種子清單
-EMERGENCY_SEED_UNIVERSE: List[Dict[str, str]] = [
-    {"symbol": "0700.HK", "name": "騰訊控股", "sector": "互聯網科技"},
-    {"symbol": "9988.HK", "name": "阿里巴巴-W", "sector": "電商 / 雲計算"},
-    {"symbol": "3690.HK", "name": "美團-W", "sector": "本地生活服務"},
-    {"symbol": "1810.HK", "name": "小米集團-W", "sector": "消費電子 / 智能汽車"},
-    {"symbol": "1816.HK", "name": "中廣核電力", "sector": "核電 / 清潔能源"},
-    {"symbol": "9660.HK", "name": "地平線機器人-W", "sector": "智能駕駛 / AI芯片"},
-    {"symbol": "0020.HK", "name": "商湯-W", "sector": "人工智能大模型"},
-    {"symbol": "9880.HK", "name": "優必選", "sector": "人形機器人"},
-    {"symbol": "2533.HK", "name": "黑芝麻智能", "sector": "自動駕駛芯片"},
-    {"symbol": "0981.HK", "name": "中芯國際", "sector": "半導體製造"},
-    {"symbol": "1347.HK", "name": "華虹半導體", "sector": "半導體製造"},
-    {"symbol": "9698.HK", "name": "萬國數據-SW", "sector": "AI數據中心"},
-    {"symbol": "1686.HK", "name": "新意網集團", "sector": "數據中心基建"},
-    {"symbol": "0697.HK", "name": "首程控股", "sector": "機器人產業 / 基建"},
-    {"symbol": "1833.HK", "name": "平安好醫生", "sector": "互聯網醫療"},
-    {"symbol": "3396.HK", "name": "聯想控股", "sector": "科技投資"},
-    {"symbol": "1658.HK", "name": "郵儲銀行", "sector": "內銀高息"},
-    {"symbol": "0941.HK", "name": "中國移動", "sector": "電信營運商"},
-    {"symbol": "0883.HK", "name": "中國海洋石油", "sector": "能源油氣"},
-    {"symbol": "1211.HK", "name": "比亞迪股份", "sector": "新能源汽車"},
+# 當 GitHub Actions 境外 IP 遭東方財富限流時的港股通核心備援池
+FALLBACK_GGT_STOCKS = [
+    ("0020.HK", "SENSE TIME-W (商湯-W)"),
+    ("0175.HK", "GEELY AUTO (吉利汽車)"),
+    ("0241.HK", "ALI HEALTH (阿里健康)"),
+    ("0268.HK", "KINGDEE INT'L (金蝶國際)"),
+    ("0285.HK", "BYD ELECTRONIC (比亞迪電子)"),
+    ("0291.HK", "CHINA RES BEER (華潤啤酒)"),
+    ("0388.HK", "HKEX (香港交易所)"),
+    ("0522.HK", "ASMPT"),
+    ("0669.HK", "TECHTRONIC IND (創科實業)"),
+    ("0697.HK", "SHOUCHENG (首程控股)"),
+    ("0700.HK", "TENCENT (騰訊控股)"),
+    ("0762.HK", "CHINA UNICOM (中國聯通)"),
+    ("0857.HK", "PETROCHINA (中國石油股份)"),
+    ("0883.HK", "CNOOC (中國海洋石油)"),
+    ("0939.HK", "CCB (建設銀行)"),
+    ("0941.HK", "CHINA MOBILE (中國移動)"),
+    ("0981.HK", "SMIC (中芯國際)"),
+    ("0992.HK", "LENOVO GROUP (聯想集團)"),
+    ("1024.HK", "KUAISHOU-W (快手-W)"),
+    ("1065.HK", "TIANJIN CAPITAL ENVIRONMENTAL PROTECTION GROUP COMPANY LIMITED"),
+    ("1088.HK", "CHINA SHENHUA (中國神華)"),
+    ("1093.HK", "CSPC PHARMA (石藥集團)"),
+    ("1109.HK", "CHINA RES LAND (華潤置地)"),
+    ("1177.HK", "SINO BIOPHARM (中國生物製藥)"),
+    ("1211.HK", "BYD COMPANY (比亞迪股份)"),
+    ("1299.HK", "AIA (友邦保險)"),
+    ("1347.HK", "HUA HONG SEMI (華虹半導體)"),
+    ("1398.HK", "ICBC (工商銀行)"),
+    ("1686.HK", "SUNEVISION (新意網集團)"),
+    ("1772.HK", "GANFENGLITHIUM (贛鋒鋰業)"),
+    ("1810.HK", "XIAOMI-W (小米集團-W)"),
+    ("1816.HK", "CGN POWER (中廣核電力)"),
+    ("1928.HK", "SANDS CHINA LTD (金沙中國有限公司)"),
+    ("1997.HK", "WHARF REAL ESTATE INVESTMENT COMPANY LIMITED"),
+    ("2015.HK", "LI AUTO-W (理想汽車-W)"),
+    ("2020.HK", "ANTA SPORTS PRODUCTS LIMITED -HKD TRADED SHARES"),
+    ("2269.HK", "WUXI BIO (藥明生物)"),
+    ("2276.HK", "CONANT OPTICAL (康耐特光學)"),
+    ("2318.HK", "PING AN (中國平安)"),
+    ("2319.HK", "MENGNIU DAIRY (蒙牛乳業)"),
+    ("2331.HK", "LI NING (李寧)"),
+    ("2359.HK", "WUXI APPTEC (藥明康德)"),
+    ("2382.HK", "SUNNY OPTICAL (舜宇光學科技)"),
+    ("2588.HK", "BOC AVIATION LIMITED"),
+    ("2628.HK", "CHINA LIFE (中國人壽)"),
+    ("2880.HK", "LIAONING PORT CO., LTD."),
+    ("2899.HK", "ZIJIN MINING (紫金礦業)"),
+    ("3690.HK", "MEITUAN-W (美團-W)"),
+    ("3888.HK", "KINGSOFT (金山軟件)"),
+    ("3968.HK", "CM BANK (招商銀行)"),
+    ("3988.HK", "BANK OF CHINA (中國銀行)"),
+    ("6060.HK", "ZHONGAN ONLINE (眾安在線)"),
+    ("6160.HK", "BEIGENE (百濟神州)"),
+    ("6166.HK", "CIG (劍橋科技)"),
+    ("6618.HK", "JD HEALTH (京東健康)"),
+    ("6690.HK", "HAIER SMARTHOME (海爾智家)"),
+    ("6862.HK", "HAIDILAO (海底撈)"),
+    ("9618.HK", "JD-SW (京東集團-SW)"),
+    ("9626.HK", "BILIBILI-W (嗶哩嗶哩-W)"),
+    ("9660.HK", "HORIZONROBOT-W (地平線機器人-W)"),
+    ("9866.HK", "NIO-SW (蔚來-SW)"),
+    ("9868.HK", "XPENG-W (小鵬汽車-W)"),
+    ("9880.HK", "UBTECH ROBOTICS (優必選)"),
+    ("9888.HK", "BIDU-SW (百度集團-SW)"),
+    ("9926.HK", "AKESO (康方生物)"),
+    ("9961.HK", "TRIP.COM-S (攜程集團-S)"),
+    ("9981.HK", "WOER HEAT-SHRINKABLE (沃爾核材)"),
+    ("9988.HK", "BABA-W (阿里巴巴-W)"),
+    ("9992.HK", "POP MART (泡泡瑪特)"),
+    ("9999.HK", "NTES-S (網易-S)"),
 ]
 
 
-def normalize_hk_symbol(raw_code: Any) -> str:
-    """將 5 位港股代碼（如 '01816', '00700'）統一轉為 Yahoo Finance 4 位格式（'1816.HK', '0700.HK'）"""
+def _safe_float(val: Any, default: Optional[float] = 0.0) -> Optional[float]:
+    if val is None:
+        return default
+    try:
+        f = float(val)
+        return default if math.isnan(f) or math.isinf(f) else f
+    except (TypeError, ValueError):
+        return default
+
+
+def normalize_hk_ticker(raw_code: str) -> str:
+    """將 5 位或 4 位港股代碼統一轉為 yfinance 格式 (如 01997 -> 1997.HK, 00700 -> 0700.HK)"""
     digits = "".join(ch for ch in str(raw_code) if ch.isdigit())
     if not digits:
         return ""
-    return f"{digits.lstrip('0').zfill(4)}.HK"
+    num = int(digits)
+    return f"{num:04d}.HK"
 
 
-def sanitize_for_json(obj: Any) -> Any:
-    """遞歸清理 NaN / Inf 與 NumPy 類型，確保輸出合法標準 JSON"""
-    if isinstance(obj, dict):
-        return {k: sanitize_for_json(v) for k, v in obj.items()}
-    if isinstance(obj, list):
-        return [sanitize_for_json(v) for v in obj]
-    if isinstance(obj, (np.bool_, bool)):
-        return bool(obj)
-    if isinstance(obj, (np.integer, int)):
-        return int(obj)
-    if isinstance(obj, (np.floating, float)):
-        val = float(obj)
-        return 0.0 if (math.isnan(val) or math.isinf(val)) else val
-    return obj
-
-
-def _strip_html(text: str) -> str:
-    clean = re.sub(r"<[^>]+>", " ", text)
-    clean = html.unescape(clean)
-    for prefix in [
-        "Stock Code:",
-        "Stock Name:",
-        "Shareholding in CCASS:",
-        "% of the total number of Issued Shares:",
-    ]:
-        clean = clean.replace(prefix, "")
-    return " ".join(clean.split()).strip()
-
-
-def _parse_hkex_mutualmarket_html(page_html: str) -> Dict[str, Dict[str, Any]]:
-    """解析港交所官方 Mutual Market (Southbound) 持股頁面表格"""
-    records: Dict[str, Dict[str, Any]] = {}
-    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", page_html, flags=re.DOTALL | re.IGNORECASE)
-    for row in rows:
-        cells = re.findall(r"<td[^>]*>(.*?)</td>", row, flags=re.DOTALL | re.IGNORECASE)
-        if len(cells) < 3:
-            continue
-        code_txt = _strip_html(cells[0])
-        name_txt = _strip_html(cells[1])
-        shares_txt = _strip_html(cells[2]).replace(",", "")
-
-        if not code_txt.isdigit():
-            continue
-        sym = normalize_hk_symbol(code_txt)
+# ==============================================================================
+# 2. 獲取港股通成分股名單與北水（南向資金）淨買賣數據
+# ==============================================================================
+def fetch_ggt_universe() -> List[Tuple[str, str]]:
+    """優先從 akshare 獲取全量港股通名單，失敗則自動切換至核心備援名單"""
+    if HAS_AKSHARE:
         try:
-            shares_val = int(float(shares_txt))
-        except ValueError:
-            shares_val = 0
+            df = ak.stock_hk_ggt_components_em()
+            if df is not None and not df.empty:
+                code_col = next((c for c in df.columns if "代碼" in c or "代码" in c), None)
+                name_col = next((c for c in df.columns if "名稱" in c or "名称" in c), None)
+                if code_col and name_col:
+                    items = []
+                    seen = set()
+                    for _, r in df.iterrows():
+                        tk = normalize_hk_ticker(r[code_col])
+                        nm = str(r[name_col]).strip()
+                        if tk and tk not in seen:
+                            seen.add(tk)
+                            items.append((tk, nm))
+                    if len(items) >= 50:
+                        print(f"[INFO] 成功從 akshare 獲取 {len(items)} 隻港股通標的")
+                        return items
+        except Exception as e:
+            print(f"[WARN] akshare 港股通名單獲取受限 ({e})，切換至內置核心名單")
 
-        if sym:
-            records[sym] = {
-                "symbol": sym,
-                "name": name_txt,
-                "shares": shares_val,
-            }
-    return records
-
-
-def _extract_input_value(page_html: str, field_name: str) -> str:
-    """兼容不同屬性順序，提取 ASP.NET 表單欄位 value"""
-    m = re.search(
-        rf'<input[^>]*?(?:id|name)="{re.escape(field_name)}"[^>]*?value="([^"]*)"',
-        page_html,
-        flags=re.IGNORECASE,
-    )
-    if m:
-        return m.group(1)
-    m_rev = re.search(
-        rf'<input[^>]*?value="([^"]*)"[^>]*?(?:id|name)="{re.escape(field_name)}"',
-        page_html,
-        flags=re.IGNORECASE,
-    )
-    return m_rev.group(1) if m_rev else ""
+    print(f"[INFO] 使用內置港股通核心名單（共 {len(FALLBACK_GGT_STOCKS)} 隻）")
+    return FALLBACK_GGT_STOCKS
 
 
-def fetch_hkex_southbound_universe_and_holdings() -> Tuple[List[Dict[str, str]], Dict[str, int]]:
+def fetch_southbound_net_flows() -> Dict[str, float]:
     """
-    直接從港交所官方（HKEXnews）拉取：
-    1. 全部 500+ 隻港股通合資格成分股名單（不受海外 IP 限制）
-    2. 近 3 個交易日的南向（北水）持股股數變動（shares_delta_3d）
+    嘗試獲取港股通（南向資金）個股淨買賣額（單位：百萬港元）。
+    若外部介面超時或無數據，回傳空字典，程式自動標記為持平/待更新而不中斷。
     """
-    url = "https://www3.hkexnews.hk/sdw/search/mutualmarket.aspx?t=hk"
-    headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
-        "Accept-Language": "zh-HK,zh;q=0.9,en;q=0.8",
-    }
-    session = requests.Session()
-    universe: List[Dict[str, str]] = []
-    shares_delta_map: Dict[str, int] = {}
+    flows: Dict[str, float] = {}
+    if not HAS_AKSHARE:
+        return flows
 
     try:
-        print("正在連接港交所官方（HKEXnews）拉取完整港股通成分股與北水持股...")
-        resp_today = session.get(url, headers=headers, timeout=25)
-        resp_today.raise_for_status()
-        html_today = resp_today.text
+        df = ak.stock_hsgt_stock_statistics_em(symbol="南向")
+        if df is not None and not df.empty:
+            code_col = next((c for c in df.columns if "代碼" in c or "代码" in c), None)
+            net_col = next((c for c in df.columns if "淨買" in c or "净买" in c), None)
+            if code_col and net_col:
+                for _, r in df.iterrows():
+                    tk = normalize_hk_ticker(r[code_col])
+                    val = _safe_float(r[net_col], None)
+                    if tk and val is not None:
+                        # 若數值大於 10000 推測單位為元，換算為百萬 (M)
+                        flows[tk] = round(val / 1e6 if abs(val) > 10000 else val, 1)
+                print(f"[INFO] 成功獲取 {len(flows)} 隻標的之北水淨買賣數據")
+    except Exception as e:
+        print(f"[WARN] 北水個股資金流介面暫不可用 ({e})，將以技術面指標為主")
 
-        today_map = _parse_hkex_mutualmarket_html(html_today)
-        if len(today_map) < 300:
-            raise ValueError(f"HKEXnews 解析筆數過少 ({len(today_map)})")
-
-        for sym, info in today_map.items():
-            universe.append({
-                "symbol": sym,
-                "name": info["name"],
-                "sector": "港股通標的",
-            })
-
-        vs_val = _extract_input_value(html_today, "__VIEWSTATE")
-        vsg_val = _extract_input_value(html_today, "__VIEWSTATEGENERATOR")
-        ev_val = _extract_input_value(html_today, "__EVENTVALIDATION")
-        date_str = _extract_input_value(html_today, "txtShareholdingDate")
-
-        if vs_val and re.match(r"^\d{4}/\d{2}/\d{2}$", date_str):
-            latest_dt = datetime.strptime(date_str, "%Y/%m/%d")
-            prev_dt = latest_dt - timedelta(days=4)
-            if prev_dt.weekday() == 5:
-                prev_dt -= timedelta(days=1)
-            elif prev_dt.weekday() == 6:
-                prev_dt -= timedelta(days=2)
-
-            payload = {
-                "__VIEWSTATE": vs_val,
-                "__VIEWSTATEGENERATOR": vsg_val,
-                "__EVENTVALIDATION": ev_val,
-                "today": latest_dt.strftime("%Y%m%d"),
-                "sortBy": "stockcode",
-                "sortDirection": "asc",
-                "alertMsg": "",
-                "txtShareholdingDate": prev_dt.strftime("%Y/%m/%d"),
-                "btnSearch": "Search",
-            }
-            resp_prev = session.post(url, data=payload, headers=headers, timeout=25)
-            if resp_prev.ok:
-                prev_map = _parse_hkex_mutualmarket_html(resp_prev.text)
-                if len(prev_map) >= 300:
-                    for sym, info in today_map.items():
-                        prev_shares = prev_map.get(sym, {}).get("shares", info["shares"])
-                        shares_delta_map[sym] = info["shares"] - prev_shares
-                    print(f"成功對比港交所 {prev_dt.strftime('%Y-%m-%d')} 至 {latest_dt.strftime('%Y-%m-%d')} 北水持股變動。")
-
-        print(f"成功從港交所官方獲取 {len(universe)} 隻港股通成分股！")
-    except Exception as exc:
-        print(f"[警告] HKEXnews 拉取異常: {exc}")
-
-    return universe, shares_delta_map
+    return flows
 
 
-def fetch_sina_hk_connect_names() -> Dict[str, str]:
-    """從新浪財經港股通節點（ggt_sh / ggt_sz）補充中文股票名稱"""
-    cn_name_map: Dict[str, str] = {}
-    headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://vip.stock.finance.sina.com.cn/"}
-    for node in ["ggt_sh", "ggt_sz"]:
-        for page in range(1, 8):
-            api_url = (
-                f"https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/"
-                f"Market_Center.getHKStockData?page={page}&num=100&sort=symbol&asc=1&node={node}"
-            )
-            try:
-                r = requests.get(api_url, headers=headers, timeout=12)
-                if not r.ok or len(r.text.strip()) < 10:
-                    break
-                items = r.json()
-                if not items:
-                    break
-                for it in items:
-                    sym = normalize_hk_symbol(it.get("symbol", ""))
-                    name = str(it.get("name", "")).strip()
-                    if sym and name:
-                        cn_name_map[sym] = name
-                if len(items) < 100:
-                    break
-            except Exception:
-                break
-    if cn_name_map:
-        print(f"成功從新浪財經匹配 {len(cn_name_map)} 隻港股通中文名稱。")
-    return cn_name_map
+# ==============================================================================
+# 3. 技術指標、缺口與新版四階段量化風控核心邏輯
+# ==============================================================================
+def detect_unfilled_gap(df: pd.DataFrame, lookback: int = 10) -> str:
+    """檢測近期是否存在尚未回補的向上跳空缺口"""
+    if len(df) < lookback + 2:
+        return "無"
+    sub = df.tail(lookback + 1)
+    highs = sub["High"].values
+    lows = sub["Low"].values
+
+    for i in range(len(sub) - 1, 0, -1):
+        prev_high = highs[i - 1]
+        curr_low = lows[i]
+        if prev_high > 0 and curr_low > prev_high * 1.005:
+            # 檢查缺口出現後至今日的最低價是否守住前日最高價
+            min_after = np.min(lows[i:])
+            if min_after > prev_high:
+                gap_pct = (curr_low - prev_high) / prev_high * 100
+                return f"{prev_high:.2f}-{curr_low:.2f} (+{gap_pct:.1f}%)"
+    return "無"
 
 
-def get_full_hk_connect_universe() -> Tuple[List[Dict[str, str]], Dict[str, int]]:
-    """三層容錯獲取完整 500+ 港股通名單並持久化快取"""
-    universe, shares_delta_map = fetch_hkex_southbound_universe_and_holdings()
-    cn_names = fetch_sina_hk_connect_names()
-
-    if len(universe) >= 300:
-        for item in universe:
-            if item["symbol"] in cn_names:
-                item["name"] = cn_names[item["symbol"]]
-        with open(UNIVERSE_CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(universe, f, ensure_ascii=False, indent=2)
-        return universe, shares_delta_map
-
-    if len(cn_names) >= 300:
-        universe = [
-            {"symbol": sym, "name": name, "sector": "港股通標的"}
-            for sym, name in sorted(cn_names.items())
-        ]
-        with open(UNIVERSE_CACHE_FILE, "w", encoding="utf-8") as f:
-            json.dump(universe, f, ensure_ascii=False, indent=2)
-        return universe, shares_delta_map
-
-    if os.path.exists(UNIVERSE_CACHE_FILE):
-        try:
-            with open(UNIVERSE_CACHE_FILE, "r", encoding="utf-8") as f:
-                cached = json.load(f)
-            if len(cached) >= 100:
-                print(f"已從本地快取 {UNIVERSE_CACHE_FILE} 載入 {len(cached)} 隻港股通標的。")
-                return cached, shares_delta_map
-        except Exception as exc:
-            print(f"[警告] 讀取快取失敗: {exc}")
-
-    print("[警告] 使用緊急種子清單。")
-    return EMERGENCY_SEED_UNIVERSE, shares_delta_map
-
-
-def analyze_single_stock(
-    symbol: str,
-    name: str,
-    sector: str,
-    df: pd.DataFrame,
-    bench_2800_df: pd.DataFrame,
-    is_market_bullish: bool = True,
-) -> Dict[str, Any]:
+def classify_stage_and_advice(
+    is_breakout_trigger: bool,
+    is_uptrend_hold: bool,
+    bias_50: float,
+    bias_200: float,
+    slope_200: float,
+    vol_ratio: float,
+    net_northbound: Optional[float] = None,
+    rs_status: str = "",
+    cfg: Dict[str, float] = DISCIPLINE_CONFIG,
+) -> Tuple[str, str]:
     """
-    對單隻港股通標的執行 Stan Weinstein 現代版四階段分析、大升浪共振評級與分級止盈判定。
+    核心判定邏輯：
+    1. 強制要求站穩 200D 線上方 (bias_200 > 0) 且 200D 斜率 >= -1.0%，才可列為 Stage 2A 突破。
+    2. 逐項拆解 50D乖離、20D量比、200D斜率 與 北水動向，生成精準歸因風控建議。
     """
-    if len(df) < 60 or len(bench_2800_df) < 200:
-        return {}
+    b50 = _safe_float(bias_50, 0.0)
+    b200 = _safe_float(bias_200, 0.0)
+    s200 = _safe_float(slope_200, 0.0)
+    vr = _safe_float(vol_ratio, 0.0)
+    nb = _safe_float(net_northbound, None)
 
-    data = df.copy()
-    bench = bench_2800_df[["Close"]].rename(columns={"Close": "Bench_Close"})
-    data = data.join(bench, how="inner")
-    if len(data) < 60:
-        return {}
-
-    # 1. 核心均線與斜率（兼容上市滿 60-199 日的次新港股通標的）
-    data["MA50"] = data["Close"].rolling(50).mean()
-    data["MA200"] = data["Close"].rolling(200, min_periods=100).mean()
-    data["MA50_Slope"] = data["MA50"] - data["MA50"].shift(5)
-    data["MA200_Slope_Pct"] = np.where(
-        data["MA200"].shift(20).notna() & (data["MA200"].shift(20) > 0),
-        (data["MA200"] - data["MA200"].shift(20)) / data["MA200"].shift(20) * 100,
-        0.0,
-    )
-
-    # 2. 乖離率與 20 日量比
-    data["Bias_50D"] = np.where(
-        data["MA50"] > 0, (data["Close"] - data["MA50"]) / data["MA50"] * 100, 0.0
-    )
-    data["Bias_200D"] = np.where(
-        data["MA200"].notna() & (data["MA200"] > 0),
-        (data["Close"] - data["MA200"]) / data["MA200"] * 100,
-        0.0,
-    )
-    data["Vol_MA20"] = data["Volume"].rolling(20).mean()
-    data["Vol_Ratio_20D"] = np.where(
-        data["Vol_MA20"] > 0, data["Volume"] / data["Vol_MA20"], 0.0
-    )
-
-    # 3. 相對強度（RS vs 2800.HK）
-    data["RS"] = data["Close"] / data["Bench_Close"]
-    data["RS_MA50"] = data["RS"].rolling(50).mean()
-    data["RS_Prev_High_40"] = data["RS"].shift(1).rolling(40).max()
-
-    # 4. K 線結構與區間高低點
-    data["Pct_Change"] = data["Close"].pct_change().fillna(0.0) * 100
-    body = (data["Close"] - data["Open"]).abs()
-    upper_shadow = data["High"] - np.maximum(data["Open"], data["Close"])
-    day_range = data["High"] - data["Low"]
-
-    data["Close_Pos"] = np.where(day_range > 0, (data["Close"] - data["Low"]) / day_range, 0.5)
-    data["Upper_Shadow_Ratio"] = np.where(
-        body > 0, upper_shadow / body, np.where(upper_shadow > 0, 99.0, 0.0)
-    )
-    data["Prev_High_40"] = data["High"].shift(1).rolling(40).max()
-    data["Prev_Low_60"] = data["Low"].shift(1).rolling(60, min_periods=40).min()
-    data["Max_Bias_5D"] = data["Bias_50D"].rolling(5).max()
-
-    # 5. 未補向上跳空缺口檢測（近 15 日內）
-    gap_info = "無"
-    start_idx = max(1, len(data) - 15)
-    for idx in range(start_idx, len(data)):
-        if data["Low"].iloc[idx] > data["High"].iloc[idx - 1] * 1.005:
-            gap_low = round(float(data["High"].iloc[idx - 1]), 2)
-            gap_high = round(float(data["Low"].iloc[idx]), 2)
-            if data["Low"].iloc[idx:].min() > gap_low:
-                gap_info = f"HK${gap_low:.2f}-{gap_high:.2f}"
-
-    # 6. 北水動向（近 3 日淨買賣估算金額，單位：港元）
-    has_nb = "Northbound_Net_Buy" in data.columns
-    nb_3d = float(data["Northbound_Net_Buy"].tail(3).sum()) if has_nb else 0.0
-    if nb_3d > 5_000_000:
-        nb_status = f"北水淨買 +{nb_3d / 1e6:.1f}M"
-    elif nb_3d < -5_000_000:
-        nb_status = f"北水淨賣 {nb_3d / 1e6:.1f}M"
-    else:
-        nb_status = "北水持平"
-
-    curr = data.iloc[-1]
-    prev = data.iloc[-2]
-
-    close_px = round(float(curr["Close"]), 2)
-    pct_chg = round(float(curr["Pct_Change"]), 2)
-    bias_50 = round(float(curr["Bias_50D"]), 2)
-    has_ma200 = pd.notna(curr["MA200"]) and float(curr["MA200"]) > 0
-    bias_200 = round(float(curr["Bias_200D"]), 2) if has_ma200 else 0.0
-    vol_ratio = round(float(curr["Vol_Ratio_20D"]), 2)
-    ma50_val = round(float(curr["MA50"]), 2)
-    ma200_slope_pct = round(float(curr["MA200_Slope_Pct"]), 2)
-
-    # 200 日線斜率與 RS 共振定性
-    ma200_up_or_flat = (not has_ma200) or (ma200_slope_pct >= -0.3)
-    rs_leading = (curr["RS"] > curr["RS_MA50"]) and (curr["RS"] >= curr["RS_Prev_High_40"] * 0.98)
-    rs_above_ma = curr["RS"] > curr["RS_MA50"]
-
-    slope_desc = f"200D({ma200_slope_pct:+.1f}%)" if has_ma200 else "次新股(無200D)"
-    if ma200_up_or_flat and rs_leading:
-        resonance_tier = "黃金共振"
-        slope_rs_label = f"{slope_desc} · RS領先創高"
-    elif (not ma200_up_or_flat) and rs_leading:
-        resonance_tier = "早期先鋒"
-        slope_rs_label = f"{slope_desc} · RS強勢領先"
-    elif ma200_up_or_flat and (not rs_above_ma):
-        resonance_tier = "補漲落後"
-        slope_rs_label = f"{slope_desc} · RS走平轉弱"
-    else:
-        resonance_tier = "弱勢結構"
-        slope_rs_label = f"{slope_desc} · RS弱於大市"
-
-    is_fake_breakout_risk = bool(
-        (vol_ratio < 1.2)
-        or (vol_ratio > 5.0 and curr["Upper_Shadow_Ratio"] > 1.8)
-        or (bias_50 > 12.0)
-        or (has_nb and nb_3d < -5_000_000)
-    )
-    is_golden_entry_zone = bool(
-        (2.0 <= bias_50 <= 8.0) and (1.5 <= vol_ratio <= 3.5) and (not is_fake_breakout_risk)
-    )
-
-    tags: List[str] = []
-    if gap_info != "無":
-        tags.append("gap")
-    if nb_3d > 5_000_000:
-        tags.append("northbound")
-
-    below_ma200 = (not has_ma200) or (curr["MA50"] < curr["MA200"]) or (curr["Close"] < curr["MA200"])
-
-    # 1. Stage 4A / 空頭
-    if (
-        curr["Close"] < curr["MA50"]
-        and curr["MA50_Slope"] < 0
-        and pd.notna(curr["Prev_Low_60"])
-        and curr["Close"] < curr["Prev_Low_60"]
-        and below_ma200
-    ):
-        tags.append("stage4")
-        return {
-            "symbol": symbol,
-            "name": name,
-            "sector": sector,
-            "nb_status": nb_status,
-            "close": close_px,
-            "pct_change": pct_chg,
-            "stage": "🔻 Stage 4A / 空頭",
-            "stage_code": "stage4",
-            "resonance_tier": resonance_tier,
-            "slope_rs_label": slope_rs_label,
-            "bias_50d": bias_50,
-            "bias_200d": bias_200,
-            "vol_ratio": vol_ratio,
-            "gap": gap_info,
-            "is_golden_resonance": False,
-            "is_golden_entry": False,
-            "is_fake_risk": True,
-            "advice": "【Level 4 清倉 100%】50日線下彎並跌破近60日箱體底部，結構已破壞，宜離場觀望不抄底。",
-            "tags": tags,
-        }
-
-    # 2. 右側破 50 日線分級防守
-    if curr["Close"] < curr["MA50"]:
-        tags.append("warning")
-        cond_vol_break = (bias_50 < -2.5) and (vol_ratio > 1.5)
-        cond_two_days = (curr["Close"] < curr["MA50"]) and (prev["Close"] < prev["MA50"])
-        cond_slope_rs = (curr["MA50_Slope"] < 0) and (not rs_above_ma)
-
-        reasons = []
-        if cond_vol_break:
-            reasons.append(f"放量擊穿50D線(乖離{bias_50}%/量比{vol_ratio}x)")
-        if cond_two_days:
-            reasons.append("連續2日收於50D線下方")
-        if cond_slope_rs:
-            reasons.append("50D線下彎且RS跌破均線")
-
-        if reasons or (not is_market_bullish):
-            reason_txt = "；".join(reasons) if reasons else "大盤基準轉弱且個股破50D線"
-            return {
-                "symbol": symbol,
-                "name": name,
-                "sector": sector,
-                "nb_status": nb_status,
-                "close": close_px,
-                "pct_change": pct_chg,
-                "stage": "⚠️ 破50日線（確認轉弱）",
-                "stage_code": "warning",
-                "resonance_tier": resonance_tier,
-                "slope_rs_label": slope_rs_label,
-                "bias_50d": bias_50,
-                "bias_200d": bias_200,
-                "vol_ratio": vol_ratio,
-                "gap": gap_info,
-                "is_golden_resonance": False,
-                "is_golden_entry": False,
-                "is_fake_risk": True,
-                "advice": f"【Level 3 減倉 70%-75%】{reason_txt}。僅留底倉觀察箱體下緣，再破即全清。",
-                "tags": tags,
-            }
-        return {
-            "symbol": symbol,
-            "name": name,
-            "sector": sector,
-            "nb_status": nb_status,
-            "close": close_px,
-            "pct_change": pct_chg,
-            "stage": "⚠️ 初破50日線（觀察）",
-            "stage_code": "warning",
-            "resonance_tier": resonance_tier,
-            "slope_rs_label": slope_rs_label,
-            "bias_50d": bias_50,
-            "bias_200d": bias_200,
-            "vol_ratio": vol_ratio,
-            "gap": gap_info,
-            "is_golden_resonance": False,
-            "is_golden_entry": False,
-            "is_fake_risk": False,
-            "advice": f"【Level 2 觀察2日 / 減倉0-20%】縮量微破50D線(HK${ma50_val})，若第3日未收復則執行減倉。",
-            "tags": tags,
-        }
-
-    # 3. 左側 2B 止盈
-    ma50_above_ma200 = (not has_ma200) or (curr["MA50"] > curr["MA200"])
-    is_bull_extended = (
-        ma50_above_ma200
-        and curr["MA50_Slope"] > 0
-        and curr["Max_Bias_5D"] >= 15.0
-    )
-    if is_bull_extended:
-        cond_2b = (
-            pd.notna(curr["Prev_High_40"])
-            and curr["High"] > curr["Prev_High_40"]
-            and curr["Close"] < curr["Prev_High_40"]
-            and curr["Close_Pos"] < 0.35
-        )
-        cond_churn = (
-            bias_50 > 18.0
-            and vol_ratio > 2.0
-            and (abs(curr["Pct_Change"]) <= 1.5 or curr["Upper_Shadow_Ratio"] > 2.0)
-        )
-        if cond_2b or cond_churn:
-            tags.append("warning")
-            trigger = "2B假突破前高回落" if cond_2b else f"50D乖離達{bias_50}%高位放量滯漲"
-            nb_note = "且近3日北水轉淨賣出" if (has_nb and nb_3d < -5_000_000) else ""
-            return {
-                "symbol": symbol,
-                "name": name,
-                "sector": sector,
-                "nb_status": nb_status,
-                "close": close_px,
-                "pct_change": pct_chg,
-                "stage": "⚠️ 2B止盈（高位派發）",
-                "stage_code": "warning",
-                "resonance_tier": resonance_tier,
-                "slope_rs_label": slope_rs_label,
-                "bias_50d": bias_50,
-                "bias_200d": bias_200,
-                "vol_ratio": vol_ratio,
-                "gap": gap_info,
-                "is_golden_resonance": resonance_tier == "黃金共振",
-                "is_golden_entry": False,
-                "is_fake_risk": True,
-                "advice": f"【Level 1 主動減倉 30%-50%】{trigger}{nb_note}。停止追高，止損上移至前波段低點。",
-                "tags": tags,
-            }
-
-    # 4. Stage 2A 突破
-    is_stage2a_breakout = (
-        pd.notna(curr["Prev_High_40"])
-        and curr["Close"] > curr["Prev_High_40"]
-        and curr["Close"] > curr["MA50"]
-        and curr["MA50_Slope"] >= 0
-        and bias_50 <= 15.0
-    )
-    if is_stage2a_breakout:
-        tags.extend(["stage2a", "stage2"])
-        stop_loss = round(ma50_val * 0.985, 2)
-        if is_golden_entry_zone and resonance_tier == "黃金共振":
-            advice = f"【首選買點 · 標準倉 10-15%】乖離與量比均在黃金區且雙因子共振；止損參考 HK${stop_loss}（50D線下1.5%）。"
-        elif is_fake_breakout_risk:
-            advice = f"【謹慎防假突破】量比({vol_ratio}x)/乖離({bias_50}%)或北水未完全配合，建議等回踩頸線縮量企穩再部署。"
+    # --- A. 四階段判定 ---
+    if is_breakout_trigger:
+        if b200 <= 0 or s200 < cfg["sma200_slope_min"]:
+            stage = "Stage 1B 築底試探"
+        elif s200 < 0:
+            stage = "Stage 2A 突破(年線走平)"
         else:
-            pos_tip = "輕倉試探 5-7%" if resonance_tier == "早期先鋒" else "分批建倉"
-            advice = f"【Stage 2A 突破 · {pos_tip}】結構定性為「{resonance_tier}」，止損設於 HK${stop_loss}。"
+            stage = "Stage 2A 突破"
+    elif is_uptrend_hold and b200 > 0 and s200 >= 0:
+        stage = "Stage 2B 趨勢延續"
+    elif b200 > 0 and b50 < 0:
+        stage = "Stage 3 頂部震盪"
+    else:
+        stage = "Stage 4 弱勢整理"
 
-        return {
-            "symbol": symbol,
-            "name": name,
-            "sector": sector,
-            "nb_status": nb_status,
-            "close": close_px,
-            "pct_change": pct_chg,
-            "stage": "🚀 Stage 2A 突破",
-            "stage_code": "stage2a",
-            "resonance_tier": resonance_tier,
-            "slope_rs_label": slope_rs_label,
-            "bias_50d": bias_50,
-            "bias_200d": bias_200,
-            "vol_ratio": vol_ratio,
-            "gap": gap_info,
-            "is_golden_resonance": resonance_tier == "黃金共振",
-            "is_golden_entry": is_golden_entry_zone,
-            "is_fake_risk": is_fake_breakout_risk,
-            "advice": advice,
-            "tags": tags,
-        }
+    # --- B. 量化紀律逐項拆解 ---
+    positives: List[str] = []
+    warnings: List[str] = []
 
-    # 5. Stage 2 多頭延續
-    if curr["Close"] >= curr["MA50"] and ma50_above_ma200:
-        tags.append("stage2")
-        pullback_tip = (
-            "正處縮量回踩50D線低吸觀察窗（量比低於0.8x）"
-            if (0 <= bias_50 <= 3.5 and vol_ratio < 0.85)
-            else f"沿上升趨勢持有，移動止損參考50D線 HK${ma50_val}"
-        )
-        return {
-            "symbol": symbol,
-            "name": name,
-            "sector": sector,
-            "nb_status": nb_status,
-            "close": close_px,
-            "pct_change": pct_chg,
-            "stage": "📈 Stage 2 多頭",
-            "stage_code": "stage2",
-            "resonance_tier": resonance_tier,
-            "slope_rs_label": slope_rs_label,
-            "bias_50d": bias_50,
-            "bias_200d": bias_200,
-            "vol_ratio": vol_ratio,
-            "gap": gap_info,
-            "is_golden_resonance": resonance_tier == "黃金共振",
-            "is_golden_entry": is_golden_entry_zone,
-            "is_fake_risk": False,
-            "advice": f"【多頭持有 · {resonance_tier}】{pullback_tip}。",
-            "tags": tags,
-        }
+    if b200 <= 0:
+        warnings.append(f"現價仍低於200D線({b200:+.2f}%)")
+    elif s200 < 0:
+        warnings.append(f"200D斜率待轉正({s200:+.1f}%)")
 
-    # 6. Stage 1 / 3 震盪觀察
-    return {
-        "symbol": symbol,
-        "name": name,
-        "sector": sector,
-        "nb_status": nb_status,
-        "close": close_px,
-        "pct_change": pct_chg,
-        "stage": "⏸️ Stage 1 / 3 震盪",
-        "stage_code": "neutral",
-        "resonance_tier": resonance_tier,
-        "slope_rs_label": slope_rs_label,
-        "bias_50d": bias_50,
-        "bias_200d": bias_200,
-        "vol_ratio": vol_ratio,
-        "gap": gap_info,
-        "is_golden_resonance": False,
-        "is_golden_entry": False,
-        "is_fake_risk": False,
-        "advice": "均線尚未理順多頭排列，繼續觀察底部放量突破訊號。",
-        "tags": tags,
-    }
+    if b50 > cfg["bias50_ban_max"]:
+        warnings.append(f"50D乖離超禁追紅線(+{b50:.2f}%>+{cfg['bias50_ban_max']:.0f}%)")
+    elif b50 > cfg["bias50_gold_max"]:
+        warnings.append(f"50D乖離偏高(+{b50:.2f}%>+{cfg['bias50_gold_max']:.0f}%)")
+    elif b50 < cfg["bias50_gold_min"]:
+        warnings.append(f"50D乖離動能不足({b50:+.2f}%<+{cfg['bias50_gold_min']:.0f}%)")
+    else:
+        positives.append(f"50D乖離(+{b50:.2f}%)處黃金區")
+
+    if vr >= cfg["vol_blowoff_min"]:
+        warnings.append(f"天量脈衝({vr:.2f}x≥{cfg['vol_blowoff_min']:.1f}x)慎防派發")
+    elif vr > cfg["vol_ideal_max"]:
+        warnings.append(f"量比偏亢奮({vr:.2f}x>{cfg['vol_ideal_max']:.1f}x)")
+    elif vr < cfg["vol_weak_max"]:
+        warnings.append(f"量能不足({vr:.2f}x<{cfg['vol_weak_max']:.1f}x)")
+    elif vr < cfg["vol_ideal_min"]:
+        warnings.append(f"量比略低({vr:.2f}x，未達{cfg['vol_ideal_min']:.1f}x)")
+    else:
+        positives.append(f"量比健康({vr:.2f}x)")
+
+    if nb is not None:
+        if nb > 0:
+            positives.append(f"北水淨買(+{nb:.1f}M)")
+        elif nb < 0:
+            warnings.append(f"北水淨賣({nb:.1f}M)")
+
+    # --- C. 組合精準買賣條件與風控建議 ---
+    if stage == "Stage 1B 築底試探":
+        tag = "【未站穩年線／觀察】"
+        action = "屬低位反彈非標準Stage 2A，須待放量站穩200D線再考慮。"
+    elif stage in ("Stage 3 頂部震盪", "Stage 4 弱勢整理"):
+        tag = "【非多頭結構／觀望】"
+        action = "均線未呈多頭排列，按兄先弟後原則暫不開倉。"
+    elif not warnings:
+        tag = "【符合紀律／可試倉】"
+        rs_note = f"且{rs_status}" if "領先" in rs_status else ""
+        action = f"{'、'.join(positives)}{rs_note}，各項指標吻合，可按紀律分注切入。"
+    elif vr >= cfg["vol_blowoff_min"] or b50 > cfg["bias50_ban_max"]:
+        tag = "【高危派發／禁高追】"
+        action = f"{'、'.join(warnings)}，嚴禁高追，防衝高回落。"
+    elif vr < cfg["vol_weak_max"]:
+        tag = "【謹慎防虛突破】"
+        pos_str = f"雖{'、'.join(positives)}，惟" if positives else ""
+        action = f"{pos_str}{'、'.join(warnings)}，須待盤中補量至{cfg['vol_ideal_min']:.1f}x以上再作確認。"
+    else:
+        tag = "【趨勢達標／等回踩】"
+        pos_str = f"{'、'.join(positives)}，惟" if positives else ""
+        action = f"{pos_str}{'、'.join(warnings)}，建議等縮量回踩令乖離收斂至+{cfg['bias50_gold_max']:.0f}%內。"
+
+    return stage, f"{tag}{action}"
 
 
-def _clean_single_df(df: pd.DataFrame) -> pd.DataFrame:
-    required_cols = ["Open", "High", "Low", "Close", "Volume"]
-    if not all(col in df.columns for col in required_cols):
-        return pd.DataFrame()
-    cleaned = df[required_cols].dropna(subset=["Close", "Volume"]).copy()
-    cleaned = cleaned[cleaned["Volume"] > 0]
-    if cleaned.index.tz is not None:
-        cleaned.index = cleaned.index.tz_localize(None)
-    cleaned.sort_index(inplace=True)
-    return cleaned
+# ==============================================================================
+# 4. 批量下載行情並計算全市場指標
+# ==============================================================================
+def run_market_scan() -> List[Dict[str, Any]]:
+    universe = fetch_ggt_universe()
+    nb_flows = fetch_southbound_net_flows()
 
+    # 下載恆生指數作為 RS 基準
+    print("[INFO] 正在下載恆生指數 (^HSI) 基準數據...")
+    hsi_df = yf.download("^HSI", period="1y", interval="1d", progress=False, auto_adjust=True)
+    if isinstance(hsi_df.columns, pd.MultiIndex):
+        hsi_df.columns = hsi_df.columns.get_level_values(0)
+    hsi_close = hsi_df["Close"].dropna() if not hsi_df.empty else pd.Series(dtype=float)
 
-def download_yf_adjusted_ohlcv(
-    tickers: List[str], period: str = "15mo", batch_size: int = 55
-) -> Dict[str, pd.DataFrame]:
-    """批量下載前復權日線，支援全量 550+ 隻港股通並發拉取"""
-    ohlcv_dict: Dict[str, pd.DataFrame] = {}
-    unique_tickers = list(dict.fromkeys(tickers))
-    total_batches = (len(unique_tickers) - 1) // batch_size + 1
+    results: List[Dict[str, Any]] = []
+    batch_size = 75
+    total = len(universe)
 
-    for i in range(0, len(unique_tickers), batch_size):
-        batch = unique_tickers[i : i + batch_size]
-        print(f"正在下載前復權日線批次 {i // batch_size + 1}/{total_batches} ({len(batch)} 隻)...")
+    for start_idx in range(0, total, batch_size):
+        batch = universe[start_idx: start_idx + batch_size]
+        tickers = [t[0] for t in batch]
+        name_map = dict(batch)
+        print(f"[INFO] 掃描進度: {start_idx + 1} - {min(start_idx + batch_size, total)} / {total}")
+
         try:
             raw = yf.download(
-                tickers=batch,
-                period=period,
+                tickers=tickers,
+                period="1y",
                 interval="1d",
-                auto_adjust=True,
                 group_by="ticker",
                 threads=True,
                 progress=False,
+                auto_adjust=True,
             )
-            if raw is None or raw.empty:
+        except Exception as e:
+            print(f"[WARN] 批次下載異常: {e}")
+            continue
+
+        if raw is None or raw.empty:
+            continue
+
+        for tk in tickers:
+            try:
+                if len(tickers) == 1:
+                    df = raw.copy()
+                else:
+                    if tk not in raw.columns.get_level_values(0):
+                        continue
+                    df = raw[tk].copy()
+
+                df = df.dropna(subset=["Close", "Volume"])
+                if len(df) < 210:
+                    continue
+
+                close = df["Close"]
+                high = df["High"]
+                vol = df["Volume"]
+
+                curr_close = float(close.iloc[-1])
+                prev_close = float(close.iloc[-2])
+                if curr_close <= 0 or prev_close <= 0:
+                    continue
+
+                pct_chg = (curr_close - prev_close) / prev_close * 100.0
+
+                sma50_series = close.rolling(50).mean()
+                sma150_series = close.rolling(150).mean()
+                sma200_series = close.rolling(200).mean()
+
+                sma50 = float(sma50_series.iloc[-1])
+                prev_sma50 = float(sma50_series.iloc[-2])
+                sma150 = float(sma150_series.iloc[-1])
+                sma200 = float(sma200_series.iloc[-1])
+                sma200_20d_ago = float(sma200_series.iloc[-21])
+
+                if any(math.isnan(x) or x <= 0 for x in [sma50, sma150, sma200, sma200_20d_ago]):
+                    continue
+
+                bias_50 = (curr_close - sma50) / sma50 * 100.0
+                bias_200 = (curr_close - sma200) / sma200 * 100.0
+                slope_200 = (sma200 - sma200_20d_ago) / sma200_20d_ago * 100.0
+
+                avg_vol_20 = float(vol.iloc[-21:-1].mean())
+                curr_vol = float(vol.iloc[-1])
+                vol_ratio = (curr_vol / avg_vol_20) if avg_vol_20 > 0 else 0.0
+
+                # RS 相對強度計算 (對比恆生指數)
+                rs_status = "RS同步"
+                if not hsi_close.empty:
+                    aligned = pd.concat([close, hsi_close], axis=1, join="inner").dropna()
+                    if len(aligned) >= 60:
+                        rs_ratio = aligned.iloc[:, 0] / aligned.iloc[:, 1]
+                        curr_rs = float(rs_ratio.iloc[-1])
+                        max_rs_60 = float(rs_ratio.iloc[-60:].max())
+                        ma_rs_20 = float(rs_ratio.iloc[-20:].mean())
+                        if curr_rs >= max_rs_60 * 0.998:
+                            rs_status = "RS領先創高"
+                        elif curr_rs > ma_rs_20:
+                            rs_status = "RS強勢領先"
+                        else:
+                            rs_status = "RS走弱"
+
+                # 觸發突破條件：當日收盤站上 50 日線且當日上升（剛上穿 50D 或創 20 日收盤新高）
+                high_20_prev = float(close.iloc[-21:-1].max())
+                crossed_50 = (prev_close <= prev_sma50) and (curr_close > sma50)
+                breakout_20d = (curr_close > sma50) and (curr_close >= high_20_prev) and (pct_chg > 0)
+                is_breakout_trigger = crossed_50 or breakout_20d
+                is_uptrend_hold = (curr_close > sma50) and (sma50 > sma150)
+
+                nb_val = nb_flows.get(tk, None)
+                stage, advice = classify_stage_and_advice(
+                    is_breakout_trigger=is_breakout_trigger,
+                    is_uptrend_hold=is_uptrend_hold,
+                    bias_50=bias_50,
+                    bias_200=bias_200,
+                    slope_200=slope_200,
+                    vol_ratio=vol_ratio,
+                    net_northbound=nb_val,
+                    rs_status=rs_status,
+                )
+
+                # 量比標籤
+                if vol_ratio >= DISCIPLINE_CONFIG["vol_blowoff_min"]:
+                    vol_tag = "天量脈衝"
+                elif DISCIPLINE_CONFIG["vol_ideal_min"] <= vol_ratio <= DISCIPLINE_CONFIG["vol_ideal_max"]:
+                    vol_tag = "健康放量"
+                elif vol_ratio < DISCIPLINE_CONFIG["vol_weak_max"]:
+                    vol_tag = "量能偏弱"
+                else:
+                    vol_tag = "放量活躍"
+
+                # 動能標籤
+                if nb_val is not None and nb_val > 0 and "領先" in rs_status:
+                    momentum_tag = "資金共振"
+                elif slope_200 < 0 and curr_close > sma50:
+                    momentum_tag = "早期反轉"
+                elif bias_200 <= 0:
+                    momentum_tag = "平穩築底"
+                else:
+                    momentum_tag = "趨勢跟進"
+
+                gap_str = detect_unfilled_gap(df, lookback=10)
+
+                results.append({
+                    "ticker": tk,
+                    "name": name_map.get(tk, tk),
+                    "nb_val": nb_val,
+                    "close": round(curr_close, 2),
+                    "pct_chg": round(pct_chg, 2),
+                    "stage": stage,
+                    "momentum_tag": momentum_tag,
+                    "slope_200": round(slope_200, 1),
+                    "rs_status": rs_status,
+                    "bias_50": round(bias_50, 2),
+                    "bias_200": round(bias_200, 2),
+                    "vol_ratio": round(vol_ratio, 2),
+                    "vol_tag": vol_tag,
+                    "gap": gap_str,
+                    "advice": advice,
+                })
+            except Exception:
                 continue
 
-            if isinstance(raw.columns, pd.MultiIndex):
-                lvl0 = raw.columns.get_level_values(0)
-                for tk in batch:
-                    if tk in lvl0:
-                        sub = _clean_single_df(raw[tk].copy())
-                        if not sub.empty:
-                            ohlcv_dict[tk] = sub
-            elif len(batch) == 1:
-                sub = _clean_single_df(raw.copy())
-                if not sub.empty:
-                    ohlcv_dict[batch[0]] = sub
-        except Exception as exc:
-            print(f"[警告] 批次下載異常 ({exc})")
-        time.sleep(0.7)
+        time.sleep(0.8)
 
-    return ohlcv_dict
+    # 排序優先級：Stage 2A 突破排最前，其次按 50D 乖離接近黃金區與量比排序
+    stage_priority = {
+        "Stage 2A 突破": 1,
+        "Stage 2A 突破(年線走平)": 2,
+        "Stage 1B 築底試探": 3,
+        "Stage 2B 趨勢延續": 4,
+        "Stage 3 頂部震盪": 5,
+        "Stage 4 弱勢整理": 6,
+    }
+    results.sort(key=lambda x: (stage_priority.get(x["stage"], 9), -x["vol_ratio"]))
+    print(f"[INFO] 掃描完成，有效標的共 {len(results)} 隻")
+    return results
 
 
-def build_macro_summary(df_2800: pd.DataFrame, df_3033: pd.DataFrame) -> Tuple[Dict[str, Any], bool]:
-    d1 = df_2800.copy()
-    d1["MA50"] = d1["Close"].rolling(50).mean()
-    d1["MA200"] = d1["Close"].rolling(200).mean()
-    d1["Pct"] = d1["Close"].pct_change().fillna(0.0) * 100
-    c1 = d1.iloc[-1]
+# ==============================================================================
+# 5. 生成靜態互動儀表板 HTML (index.html)
+# ==============================================================================
+def build_html_dashboard(records: List[Dict[str, Any]], output_path: str = "index.html") -> None:
+    hkt = timezone(timedelta(hours=8))
+    now_str = datetime.now(hkt).strftime("%Y-%m-%d %H:%M HKT")
+    data_json = json.dumps(records, ensure_ascii=False)
 
-    hsi_price_str = f"{float(c1['Close']):.2f} ({float(c1['Pct']):+.2f}%)"
-    if c1["Close"] > c1["MA50"] and c1["MA50"] > c1["MA200"]:
-        is_market_bullish = True
-        hsi_stage = "📈 Stage 2 多頭"
-        hsi_advice = "2800.HK 穩守 50 日及 200 日線上方，大盤處於多頭環境，可執行標準倉位進攻策略。"
-    elif c1["Close"] >= c1["MA50"] and c1["Close"] > c1["MA200"]:
-        is_market_bullish = True
-        hsi_stage = "🚀 Stage 2A 轉強"
-        hsi_advice = "2800.HK 站上 50 日與 200 日均線，趨勢初步轉強，可精選雙因子共振標的試探建倉。"
-    elif c1["Close"] < c1["MA50"] and c1["Close"] >= c1["MA200"]:
-        is_market_bullish = False
-        hsi_stage = "⚠️ 跌破50日線（防守）"
-        hsi_advice = "2800.HK 失守 50 日線，大盤進入震盪調整，個股一旦初破 50 日線應立即收緊止盈。"
-    else:
-        is_market_bullish = False
-        hsi_stage = "🔻 Stage 4 空頭警戒"
-        hsi_advice = "2800.HK 位於 50 日及 200 日線下方，大盤處於空頭防守期，宜大幅縮減倉位並嚴控風險。"
+    stage_2a_count = sum(1 for r in records if r["stage"].startswith("Stage 2A"))
+    stage_1b_count = sum(1 for r in records if r["stage"].startswith("Stage 1B"))
+    stage_2b_count = sum(1 for r in records if r["stage"].startswith("Stage 2B"))
 
-    d2 = df_3033.copy()
-    d2["Pct"] = d2["Close"].pct_change().fillna(0.0) * 100
-    joined = d2[["Close", "Pct"]].join(d1[["Close"]].rename(columns={"Close": "Bench_Close"}), how="inner")
-    joined["RS"] = joined["Close"] / joined["Bench_Close"]
-    joined["RS_MA50"] = joined["RS"].rolling(50).mean()
-    c2 = joined.iloc[-1]
+    html_content = f"""<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>港股通 Stan Weinstein 四階段量化監察儀表板</title>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {{
+      --bg-main: #0b1120;
+      --bg-card: #111827;
+      --bg-row-hover: #1e293b;
+      --border: #1f2937;
+      --text-main: #f1f5f9;
+      --text-sub: #94a3b8;
+      --up-green: #10b981;
+      --down-red: #ef4444;
+      --accent-blue: #3b82f6;
+      --accent-amber: #f59e0b;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang HK", "Microsoft JhengHei", sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      padding: 18px;
+      line-height: 1.5;
+    }}
+    .header {{
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 16px;
+      padding: 16px 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }}
+    .title-area h1 {{
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }}
+    .title-area .meta {{
+      font-size: 0.82rem;
+      color: var(--text-sub);
+      margin-top: 4px;
+    }}
+    .controls {{
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }}
+    .search-box {{
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: #f8fafc;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      width: 240px;
+    }}
+    .search-box:focus {{ outline: none; border-color: var(--accent-blue); }}
+    .btn {{
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      transition: opacity 0.15s;
+    }}
+    .btn:hover {{ opacity: 0.88; }}
+    .btn-green {{ background: #059669; }}
+    .btn-blue {{ background: #2563eb; }}
+    .filter-tabs {{
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }}
+    .tab {{
+      background: var(--bg-card);
+      border: 1px solid #334155;
+      color: var(--text-sub);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }}
+    .tab.active {{
+      background: #1d4ed8;
+      border-color: #3b82f6;
+      color: #fff;
+      font-weight: 600;
+    }}
+    .table-wrap {{
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+      margin-bottom: 20px;
+    }}
+    table {{
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 1180px;
+      font-size: 0.86rem;
+    }}
+    th {{
+      background: #0f172a;
+      color: #94a3b8;
+      font-weight: 600;
+      text-align: left;
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      white-space: nowrap;
+    }}
+    td {{
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: middle;
+    }}
+    tr:hover {{ background: var(--bg-row-hover); }}
+    .tk-code {{ font-weight: 700; font-size: 0.95rem; color: #f8fafc; }}
+    .tk-name {{ font-size: 0.76rem; color: var(--text-sub); max-width: 210px; }}
+    .badge {{
+      display: inline-block;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      white-space: nowrap;
+    }}
+    .b-ggt {{ background: rgba(59, 130, 246, 0.16); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }}
+    .b-nb-in {{ background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 4px; }}
+    .b-nb-out {{ background: rgba(239, 68, 68, 0.18); color: #f87171; margin-top: 4px; }}
+    .b-nb-flat {{ background: rgba(148, 163, 184, 0.15); color: #94a3b8; margin-top: 4px; }}
+    .b-stage-2a {{ background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }}
+    .b-stage-1b {{ background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }}
+    .b-stage-2b {{ background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }}
+    .b-stage-other {{ background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }}
+    .b-mom {{ background: rgba(16, 185, 129, 0.16); color: #34d399; margin-bottom: 3px; }}
+    .b-vol-ok {{ background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 3px; }}
+    .b-vol-warn {{ background: rgba(245, 158, 11, 0.2); color: #fbbf24; margin-top: 3px; }}
+    .b-vol-weak {{ background: rgba(148, 163, 184, 0.18); color: #94a3b8; margin-top: 3px; }}
+    .up {{ color: var(--up-green); font-weight: 700; }}
+    .down {{ color: var(--down-red); font-weight: 700; }}
+    .neutral {{ color: var(--text-sub); }}
+    .advice-cell {{ max-width: 310px; font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }}
 
-    hstech_price_str = f"{float(c2['Close']):.2f} ({float(c2['Pct']):+.2f}%)"
-    if c2["RS"] > c2["RS_MA50"]:
-        hstech_rs = "RS 站穩 50D 均線走強"
-        hstech_advice = "3033.HK 跑贏盈富基金，資金偏好高彈性科技與成長賽道，選股可優先側重科技股。"
-    else:
-        hstech_rs = "RS 弱於 50D 均線（防禦）"
-        hstech_advice = "3033.HK 相對大盤走弱，高彈性科技股承壓，選股宜偏向高息藍籌或縮減進攻比例。"
+    .checklist-panel {{
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }}
+    .checklist-title {{
+      font-size: 1rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #f8fafc;
+    }}
+    .checklist-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+    }}
+    .check-card {{
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.84rem;
+      color: #cbd5e1;
+    }}
+    .check-card strong {{ color: #60a5fa; }}
+  </style>
+</head>
+<body>
 
-    return {
-        "hsi_price": hsi_price_str,
-        "hsi_stage": hsi_stage,
-        "hsi_advice": hsi_advice,
-        "hstech_price": hstech_price_str,
-        "hstech_rs": hstech_rs,
-        "hstech_advice": hstech_advice,
-    }, is_market_bullish
+  <div class="header">
+    <div class="title-area">
+      <h1>📊 港股通四階段量化監察儀表板（Weinstein 現代版）</h1>
+      <div class="meta">最後更新：{now_str} ｜ 有效掃描：{len(records)} 隻 ｜ Stage 2A 突破：{stage_2a_count} 隻 ｜ Stage 1B 試探：{stage_1b_count} 隻 ｜ 綠升紅跌</div>
+    </div>
+    <div class="controls">
+      <input type="text" id="searchInput" class="search-box" placeholder="搜尋代號 (如 9660、1816) 或名稱..." oninput="renderTable()" />
+      <button class="btn btn-green" onclick="exportExcel(true)">📥 匯出篩選 Excel</button>
+      <button class="btn btn-blue" onclick="exportExcel(false)">📦 匯出全部 Excel</button>
+    </div>
+  </div>
 
+  <div class="filter-tabs" id="filterTabs">
+    <button class="tab active" data-filter="ALL" onclick="setFilter('ALL', this)">全部 ({len(records)})</button>
+    <button class="tab" data-filter="Stage 2A" onclick="setFilter('Stage 2A', this)">🚀 Stage 2A 突破 ({stage_2a_count})</button>
+    <button class="tab" data-filter="Stage 1B" onclick="setFilter('Stage 1B', this)">🔍 Stage 1B 築底試探 ({stage_1b_count})</button>
+    <button class="tab" data-filter="Stage 2B" onclick="setFilter('Stage 2B', this)">📈 Stage 2B 趨勢延續 ({stage_2b_count})</button>
+  </div>
 
-def main() -> None:
-    universe, shares_delta_map = get_full_hk_connect_universe()
-    print(f"本次目標掃描股票池總數: {len(universe)} 隻")
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>代號 / 名稱</th>
+          <th>資格與北水動向</th>
+          <th>收盤價 (HK$)</th>
+          <th>四階段判定</th>
+          <th>200D斜率 &amp; RS 強度</th>
+          <th>50日線乖離</th>
+          <th>200日線乖離</th>
+          <th>量比 (20D)</th>
+          <th>未補缺口</th>
+          <th>買賣條件與風控建議</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
 
-    all_tickers = ["2800.HK", "3033.HK"] + [item["symbol"] for item in universe]
-    ohlcv_map = download_yf_adjusted_ohlcv(all_tickers, period="15mo", batch_size=55)
+  <div class="checklist-panel">
+    <div class="checklist-title">📋 港股通盤前與持倉紀律清單（量化核對）</div>
+    <div class="checklist-grid">
+      <div class="check-card">
+        <strong>1. 兄先弟後：</strong>必須站穩 200 日線上方（200D乖離 &gt; 0%）且年線斜率 ≥ -1.0% 才列為 Stage 2A；未過 200D 線一律歸入 Stage 1B 觀察，不作主升突破追買。
+      </div>
+      <div class="check-card">
+        <strong>2. 追漲及格比：</strong>新開倉 Stage 2A 標的之 50 日線乖離率須介乎 <strong>+2% 至 +8%</strong> 黃金起漲區，嚴禁追買乖離率逾 <strong>+12%</strong> 之標的。
+      </div>
+      <div class="check-card">
+        <strong>3. 量能真偽驗證：</strong>突破日成交量須達 20 日均量 <strong>1.5x 至 3.5x</strong> 健康放量，排除低於 <strong>1.2x</strong> 無量虛破與高於 <strong>5.0x</strong> 衝高派發。
+      </div>
+    </div>
+  </div>
 
-    if "2800.HK" not in ohlcv_map or "3033.HK" not in ohlcv_map:
-        raise RuntimeError("無法獲取基準 ETF（2800.HK 或 3033.HK）日線數據。")
+  <script>
+    const RAW_DATA = {data_json};
+    let currentFilter = 'Stage 2A';
 
-    macro_summary, is_market_bullish = build_macro_summary(ohlcv_map["2800.HK"], ohlcv_map["3033.HK"])
+    // 若當日無 Stage 2A 標的，自動預設顯示全部
+    if (RAW_DATA.filter(r => r.stage.startsWith('Stage 2A')).length === 0) {{
+      currentFilter = 'ALL';
+    }}
 
-    results: List[Dict[str, Any]] = []
-    for item in universe:
-        sym = item["symbol"]
-        if sym not in ohlcv_map:
-            continue
-        stock_df = ohlcv_map[sym].copy()
+    function syncActiveTab() {{
+      document.querySelectorAll('.tab').forEach(btn => {{
+        btn.classList.toggle('active', btn.dataset.filter === currentFilter);
+      }});
+    }}
 
-        delta_shares_3d = shares_delta_map.get(sym, 0)
-        latest_close = float(stock_df["Close"].iloc[-1])
-        nb_3d_hkd = delta_shares_3d * latest_close
+    function setFilter(filterVal, btn) {{
+      currentFilter = filterVal;
+      syncActiveTab();
+      renderTable();
+    }}
 
-        stock_df["Northbound_Net_Buy"] = 0.0
-        if len(stock_df) >= 3 and nb_3d_hkd != 0.0:
-            stock_df.iloc[-3:, stock_df.columns.get_loc("Northbound_Net_Buy")] = nb_3d_hkd / 3.0
+    function getFilteredData() {{
+      const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+      return RAW_DATA.filter(row => {{
+        const matchStage = currentFilter === 'ALL' || row.stage.startsWith(currentFilter);
+        const matchKw = !kw || row.ticker.toLowerCase().includes(kw) || row.name.toLowerCase().includes(kw);
+        return matchStage && matchKw;
+      }});
+    }}
 
-        record = analyze_single_stock(
-            symbol=sym,
-            name=item["name"],
-            sector=item["sector"],
-            df=stock_df,
-            bench_2800_df=ohlcv_map["2800.HK"],
-            is_market_bullish=is_market_bullish,
-        )
-        if record:
-            results.append(record)
+    function formatPct(val) {{
+      if (val > 0) return `<span class="up">+${{val.toFixed(2)}}%</span>`;
+      if (val < 0) return `<span class="down">${{val.toFixed(2)}}%</span>`;
+      return `<span class="neutral">0.00%</span>`;
+    }}
 
-    stage_priority = {"stage2a": 1, "stage2": 2, "warning": 3, "neutral": 4, "stage4": 5}
-    results.sort(
-        key=lambda x: (
-            stage_priority.get(x.get("stage_code", "neutral"), 9),
-            0 if x.get("is_golden_resonance") else 1,
-            -float(x.get("vol_ratio", 0.0)),
-        )
-    )
+    function renderTable() {{
+      const rows = getFilteredData();
+      const tbody = document.getElementById('tableBody');
+      if (rows.length === 0) {{
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">目前篩選條件下暫無符合標的</td></tr>`;
+        return;
+      }}
 
-    payload = sanitize_for_json({
-        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M HKT"),
-        "universe_count": len(results),
-        "macro": macro_summary,
-        "stocks": results,
-    })
+      tbody.innerHTML = rows.map(r => {{
+        let nbHtml = `<span class="badge b-nb-flat">北水持平/待更新</span>`;
+        if (r.nb_val !== null && r.nb_val !== undefined) {{
+          if (r.nb_val > 0) nbHtml = `<span class="badge b-nb-in">北水淨買 +${{r.nb_val.toFixed(1)}}M</span>`;
+          else if (r.nb_val < 0) nbHtml = `<span class="badge b-nb-out">北水淨賣 ${{r.nb_val.toFixed(1)}}M</span>`;
+        }}
 
-    for out_file in ["scan_results.json", "data.json"]:
-        with open(out_file, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
+        let stageBadge = `<span class="badge b-stage-other">${{r.stage}}</span>`;
+        if (r.stage.startsWith('Stage 2A')) stageBadge = `<span class="badge b-stage-2a">🚀 ${{r.stage}}</span>`;
+        else if (r.stage.startsWith('Stage 1B')) stageBadge = `<span class="badge b-stage-1b">🔍 ${{r.stage}}</span>`;
+        else if (r.stage.startsWith('Stage 2B')) stageBadge = `<span class="badge b-stage-2b">📈 ${{r.stage}}</span>`;
 
-    print(f"掃描完成！共輸出 {len(results)} 隻有效港股通標的至 scan_results.json。")
+        let volBadgeClass = 'b-vol-weak';
+        if (r.vol_tag === '健康放量') volBadgeClass = 'b-vol-ok';
+        else if (r.vol_tag === '天量脈衝' || r.vol_tag === '放量活躍') volBadgeClass = 'b-vol-warn';
+
+        const chgClass = r.pct_chg > 0 ? 'up' : (r.pct_chg < 0 ? 'down' : 'neutral');
+        const chgSign = r.pct_chg > 0 ? '+' : '';
+        const slopeSign = r.slope_200 > 0 ? '+' : '';
+
+        return `
+          <tr>
+            <td>
+              <div class="tk-code">${{r.ticker}}</div>
+              <div class="tk-name">${{r.name}}</div>
+            </td>
+            <td>
+              <div><span class="badge b-ggt">港股通標的</span></div>
+              <div>${{nbHtml}}</div>
+            </td>
+            <td>
+              <div style="font-weight:700; font-size:0.95rem;">${{r.close.toFixed(2)}}</div>
+              <div class="${{chgClass}}" style="font-size:0.8rem;">${{chgSign}}${{r.pct_chg.toFixed(2)}}%</div>
+            </td>
+            <td>${{stageBadge}}</td>
+            <td>
+              <div><span class="badge b-mom">${{r.momentum_tag}}</span></div>
+              <div style="font-size:0.8rem; color:#cbd5e1;">200D(${{slopeSign}}${{r.slope_200.toFixed(1)}}%) · ${{r.rs_status}}</div>
+            </td>
+            <td>${{formatPct(r.bias_50)}}</td>
+            <td>${{formatPct(r.bias_200)}}</td>
+            <td>
+              <div style="font-weight:700;">${{r.vol_ratio.toFixed(2)}}x</div>
+              <div><span class="badge ${{volBadgeClass}}">${{r.vol_tag}}</span></div>
+            </td>
+            <td style="color:#94a3b8; font-size:0.82rem;">${{r.gap}}</td>
+            <td class="advice-cell">${{r.advice}}</td>
+          </tr>
+        `;
+      }}).join('');
+    }}
+
+    function exportExcel(filteredOnly) {{
+      const target = filteredOnly ? getFilteredData() : RAW_DATA;
+      const formatted = target.map(r => ({{
+        "代號": r.ticker,
+        "名稱": r.name,
+        "北水淨買賣(M)": r.nb_val !== null ? r.nb_val : "持平",
+        "收盤價(HK$)": r.close,
+        "漲跌幅(%)": r.pct_chg,
+        "四階段判定": r.stage,
+        "200D斜率(%)": r.slope_200,
+        "RS強度": r.rs_status,
+        "50日線乖離(%)": r.bias_50,
+        "200日線乖離(%)": r.bias_200,
+        "量比(20D)": r.vol_ratio,
+        "量能狀態": r.vol_tag,
+        "未補缺口": r.gap,
+        "買賣條件與風控建議": r.advice
+      }}));
+
+      if (typeof XLSX !== 'undefined') {{
+        const ws = XLSX.utils.json_to_sheet(formatted);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "港股通四階段掃描");
+        const suffix = filteredOnly ? "篩選" : "全部";
+        XLSX.writeFile(wb, `港股通四階段監察_${{suffix}}_${{new Date().toISOString().slice(0, 10)}}.xlsx`);
+      }} else {{
+        alert("Excel 匯出元件載入中，請稍後再試。");
+      }}
+    }}
+
+    syncActiveTab();
+    renderTable();
+  </script>
+</body>
+</html>
+"""
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html_content)
+    print(f"[INFO] 儀表板已成功輸出至 {output_path}")
 
 
 if __name__ == "__main__":
-    main()
+    scanned_records = run_market_scan()
+    build_html_dashboard(scanned_records, output_path="index.html")
