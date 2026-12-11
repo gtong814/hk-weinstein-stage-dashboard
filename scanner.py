@@ -1,4 +1,4 @@
-import io
+import csv
 import json
 import math
 import os
@@ -32,7 +32,9 @@ DISCIPLINE_CONFIG = {
     "vol_blowoff_min": 5.0,      # 天量派發警戒線 (倍)
 }
 
-# 當外部名單源全部受限時的港股通核心備援池
+LOCAL_UNIVERSE_FILE = "ggt_list.csv"
+
+# 當本地名單與外部名單源皆不可用時的港股通核心備援池
 FALLBACK_GGT_STOCKS = [
     ("0020.HK", "SENSE TIME-W (商湯-W)"),
     ("0175.HK", "GEELY AUTO (吉利汽車)"),
@@ -131,8 +133,35 @@ def normalize_hk_ticker(raw_code: str) -> str:
 # ==============================================================================
 # 2. 獲取港股通成分股名單與北水（南向資金）淨買賣數據
 # ==============================================================================
+def _load_local_ggt_csv(filepath: str = LOCAL_UNIVERSE_FILE) -> List[Tuple[str, str]]:
+    """讀取倉庫內的靜態港股通名單檔 (ggt_list.csv)，完全不受外部網站封鎖影響"""
+    if not os.path.exists(filepath):
+        return []
+
+    items: List[Tuple[str, str]] = []
+    seen = set()
+    try:
+        with open(filepath, "r", encoding="utf-8-sig") as f:
+            reader = csv.reader(f)
+            for row in reader:
+                if not row or len(row) < 1:
+                    continue
+                raw_tk = row[0].strip()
+                if not raw_tk or raw_tk.lower() in ("code", "ticker", "代號", "代碼"):
+                    continue
+                tk = normalize_hk_ticker(raw_tk)
+                nm = row[1].strip() if len(row) >= 2 and row[1].strip() else tk
+                if tk and tk not in seen:
+                    seen.add(tk)
+                    items.append((tk, nm))
+    except Exception as e:
+        print(f"[WARN] 讀取本地名單檔 {filepath} 失敗: {e}")
+
+    return items
+
+
 def _fetch_hkex_official_ggt() -> List[Tuple[str, str]]:
-    """從港交所官網 (HKEX) 獲取最新港股通合資格證券名單（境外伺服器最穩定）"""
+    """從港交所官網 (HKEX) 嘗試獲取最新港股通合資格證券名單"""
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
     }
@@ -140,7 +169,6 @@ def _fetch_hkex_official_ggt() -> List[Tuple[str, str]]:
         "https://www.hkex.com.hk/eng/csm/ws/StockList.asmx/GetStockList?market=HK&type=2",
         "https://www.hkex.com.hk/-/media/HKEX-Market/Mutual-Market/Stock-Connect/Eligible-Stocks/View-All-Eligible-Securities_xls/SSE_Securities_on_the_List_of_Eligible_Securities.csv",
     ]
-    # 嘗試港交所 Stock Connect 頁面解析最新 CSV 連結
     try:
         page_url = "https://www.hkex.com.hk/Mutual-Market/Stock-Connect/Eligible-Stocks/View-All-Eligible-Securities?sc_lang=zh-HK"
         resp = requests.get(page_url, headers=headers, timeout=15)
@@ -170,7 +198,6 @@ def _fetch_hkex_official_ggt() -> List[Tuple[str, str]]:
                     if len(parts) >= 2:
                         tk = normalize_hk_ticker(parts[0])
                         nm = parts[1].strip()
-                        # 排除人民幣櫃台 (8xxxx) 與無效名稱
                         raw_digits = "".join(ch for ch in parts[0] if ch.isdigit())
                         if raw_digits.startswith("8") and len(raw_digits) == 5:
                             continue
@@ -198,15 +225,24 @@ def _fetch_hkex_official_ggt() -> List[Tuple[str, str]]:
 
 
 def fetch_ggt_universe() -> List[Tuple[str, str]]:
-    """優先從港交所官網獲取全量港股通名單，次選 akshare（帶重試），失敗則使用核心備援名單"""
-    # 1. 優先港交所官方來源
+    """
+    獲取港股通名單優先順序：
+    1. 本地靜態名單檔 ggt_list.csv（最穩定，完全不受雲端 IP 封鎖影響）
+    2. 港交所官網動態名單
+    3. akshare 東方財富介面（帶重試）
+    4. 內置 70 隻核心名單
+    """
+    local_items = _load_local_ggt_csv(LOCAL_UNIVERSE_FILE)
+    if len(local_items) >= 50:
+        print(f"[INFO] 成功讀取本地名單檔 {LOCAL_UNIVERSE_FILE}（共 {len(local_items)} 隻港股通標的）")
+        return local_items
+
     hkex_items = _fetch_hkex_official_ggt()
     if len(hkex_items) >= 200:
         return hkex_items
 
-    # 2. 次選 akshare 東方財富（加入最多 3 次重試）
     if HAS_AKSHARE:
-        for attempt in range(1, 4):
+        for attempt in range(1, 3):
             try:
                 df = ak.stock_hk_ggt_components_em()
                 if df is not None and not df.empty:
@@ -235,7 +271,7 @@ def fetch_ggt_universe() -> List[Tuple[str, str]]:
 def fetch_southbound_net_flows() -> Dict[str, float]:
     """
     嘗試獲取港股通（南向資金）個股淨買賣額（單位：百萬港元）。
-    加入重試機制；若外部介面超時或無數據，回傳空字典而不中斷。
+    若外部介面超時或無數據，回傳空字典而不中斷。
     """
     flows: Dict[str, float] = {}
     if not HAS_AKSHARE:
