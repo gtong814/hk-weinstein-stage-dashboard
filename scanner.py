@@ -32,7 +32,7 @@ DISCIPLINE_CONFIG = {
     "vol_blowoff_min": 5.0,      # 天量派發警戒線 (倍)
 }
 
-LOCAL_UNIVERSE_FILE = "ggt_list.txt"
+LOCAL_UNIVERSE_FILE = "hk_connect_universe.json"
 
 # 當本地名單與外部名單源皆不可用時的港股通核心備援池
 FALLBACK_GGT_STOCKS = [
@@ -134,32 +134,81 @@ def normalize_hk_ticker(raw_code: str) -> str:
 # 2. 獲取港股通成分股名單與北水（南向資金）淨買賣數據
 # ==============================================================================
 def _load_local_ggt_csv(filepath: str = LOCAL_UNIVERSE_FILE) -> List[Tuple[str, str]]:
-    """讀取倉庫內的靜態港股通名單檔 (ggt_list.txt)，支援逗號、Tab、空格分隔或純代號格式"""
+    """讀取倉庫內的靜態港股通名單檔（自動支援 JSON 與 TXT/CSV 格式）"""
     if not os.path.exists(filepath):
         return []
 
     items: List[Tuple[str, str]] = []
     seen = set()
     try:
-        with open(filepath, "r", encoding="utf-8-sig") as f:
-            for line in f:
-                raw_line = line.strip()
-                if not raw_line or raw_line.startswith("#"):
-                    continue
-                # 支援逗號、Tab 或多個空格分隔
-                parts = re.split(r'[,\t]+|\s{2,}|\s+', raw_line, maxsplit=1)
-                raw_tk = parts[0].strip().strip('"')
-                if not raw_tk or raw_tk.lower() in ("code", "ticker", "代號", "代碼"):
-                    continue
-                tk = normalize_hk_ticker(raw_tk)
-                nm = parts[1].strip().strip('"') if len(parts) >= 2 and parts[1].strip() else tk
-                if tk and tk not in seen:
-                    seen.add(tk)
-                    items.append((tk, nm))
+        if filepath.lower().endswith(".json"):
+            with open(filepath, "r", encoding="utf-8-sig") as f:
+                data = json.load(f)
+
+            # 自動相容多種常見 JSON 結構
+            records = data
+            if isinstance(data, dict):
+                for key in ("stocks", "tickers", "universe", "data", "items", "list"):
+                    if key in data and isinstance(data[key], (list, dict)):
+                        records = data[key]
+                        break
+
+            if isinstance(records, dict):
+                for k, v in records.items():
+                    tk = normalize_hk_ticker(k)
+                    nm = str(v.get("name") or v.get("title") or tk) if isinstance(v, dict) else str(v or tk)
+                    if tk and tk not in seen:
+                        seen.add(tk)
+                        items.append((tk, nm.strip()))
+            elif isinstance(records, list):
+                for entry in records:
+                    if isinstance(entry, str):
+                        tk = normalize_hk_ticker(entry)
+                        nm = tk
+                    elif isinstance(entry, dict):
+                        raw_tk = str(
+                            entry.get("ticker")
+                            or entry.get("code")
+                            or entry.get("symbol")
+                            or entry.get("stock_code")
+                            or ""
+                        )
+                        tk = normalize_hk_ticker(raw_tk)
+                        nm = str(
+                            entry.get("name")
+                            or entry.get("title")
+                            or entry.get("stock_name")
+                            or tk
+                        ).strip()
+                    elif isinstance(entry, (list, tuple)) and len(entry) >= 1:
+                        tk = normalize_hk_ticker(str(entry[0]))
+                        nm = str(entry[1]).strip() if len(entry) >= 2 and entry[1] else tk
+                    else:
+                        continue
+
+                    if tk and tk not in seen:
+                        seen.add(tk)
+                        items.append((tk, nm))
+        else:
+            with open(filepath, "r", encoding="utf-8-sig") as f:
+                for line in f:
+                    raw_line = line.strip()
+                    if not raw_line or raw_line.startswith("#"):
+                        continue
+                    parts = re.split(r'[,\t]+|\s{2,}|\s+', raw_line, maxsplit=1)
+                    raw_tk = parts[0].strip().strip('"')
+                    if not raw_tk or raw_tk.lower() in ("code", "ticker", "代號", "代碼"):
+                        continue
+                    tk = normalize_hk_ticker(raw_tk)
+                    nm = parts[1].strip().strip('"') if len(parts) >= 2 and parts[1].strip() else tk
+                    if tk and tk not in seen:
+                        seen.add(tk)
+                        items.append((tk, nm))
     except Exception as e:
         print(f"[WARN] 讀取本地名單檔 {filepath} 失敗: {e}")
 
     return items
+
 
 
 
