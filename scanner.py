@@ -726,4 +726,240 @@ def build_html_dashboard(records: List[Dict[str, Any]], output_path: str = "inde
     .b-nb-in {{ background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 4px; }}
     .b-nb-out {{ background: rgba(239, 68, 68, 0.18); color: #f87171; margin-top: 4px; }}
     .b-nb-flat {{ background: rgba(148, 163, 184, 0.15); color: #94a3b8; margin-top: 4px; }}
-    .b-stage-2a {{ background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba
+    .b-stage-2a {{ background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }}
+    .b-stage-1b {{ background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }}
+    .b-stage-2b {{ background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }}
+    .b-stage-other {{ background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }}
+    .b-mom {{ background: rgba(16, 185, 129, 0.16); color: #34d399; margin-bottom: 3px; }}
+    .b-vol-ok {{ background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 3px; }}
+    .b-vol-warn {{ background: rgba(245, 158, 11, 0.2); color: #fbbf24; margin-top: 3px; }}
+    .b-vol-weak {{ background: rgba(148, 163, 184, 0.18); color: #94a3b8; margin-top: 3px; }}
+    .up {{ color: var(--up-green); font-weight: 700; }}
+    .down {{ color: var(--down-red); font-weight: 700; }}
+    .neutral {{ color: var(--text-sub); }}
+    .advice-cell {{ max-width: 310px; font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }}
+
+    .checklist-panel {{
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 18px 20px;
+    }}
+    .checklist-title {{
+      font-size: 1rem;
+      font-weight: 700;
+      margin-bottom: 12px;
+      color: #f8fafc;
+    }}
+    .checklist-grid {{
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
+    }}
+    .check-card {{
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.84rem;
+      color: #cbd5e1;
+    }}
+    .check-card strong {{ color: #60a5fa; }}
+  </style>
+</head>
+<body>
+
+  <div class="header">
+    <div class="title-area">
+      <h1>📊 港股通四階段量化監察儀表板（Weinstein 現代版）</h1>
+      <div class="meta">最後更新：{now_str} ｜ 有效掃描：{len(records)} 隻 ｜ Stage 2A 突破：{stage_2a_count} 隻 ｜ Stage 1B 試探：{stage_1b_count} 隻 ｜ 綠升紅跌</div>
+    </div>
+    <div class="controls">
+      <input type="text" id="searchInput" class="search-box" placeholder="搜尋代號 (如 9660、1816) 或名稱..." oninput="renderTable()" />
+      <button class="btn btn-green" onclick="exportExcel(true)">📥 匯出篩選 Excel</button>
+      <button class="btn btn-blue" onclick="exportExcel(false)">📦 匯出全部 Excel</button>
+    </div>
+  </div>
+
+  <div class="filter-tabs" id="filterTabs">
+    <button class="tab active" data-filter="ALL" onclick="setFilter('ALL', this)">全部 ({len(records)})</button>
+    <button class="tab" data-filter="Stage 2A" onclick="setFilter('Stage 2A', this)">🚀 Stage 2A 突破 ({stage_2a_count})</button>
+    <button class="tab" data-filter="Stage 1B" onclick="setFilter('Stage 1B', this)">🔍 Stage 1B 築底試探 ({stage_1b_count})</button>
+    <button class="tab" data-filter="Stage 2B" onclick="setFilter('Stage 2B', this)">📈 Stage 2B 趨勢延續 ({stage_2b_count})</button>
+  </div>
+
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th>代號 / 名稱</th>
+          <th>資格與北水動向</th>
+          <th>收盤價 (HK$)</th>
+          <th>四階段判定</th>
+          <th>200D斜率 &amp; RS 強度</th>
+          <th>50日線乖離</th>
+          <th>200日線乖離</th>
+          <th>量比 (20D)</th>
+          <th>未補缺口</th>
+          <th>買賣條件與風控建議</th>
+        </tr>
+      </thead>
+      <tbody id="tableBody"></tbody>
+    </table>
+  </div>
+
+  <div class="checklist-panel">
+    <div class="checklist-title">📋 港股通盤前與持倉紀律清單（量化核對）</div>
+    <div class="checklist-grid">
+      <div class="check-card">
+        <strong>1. 兄先弟後：</strong>必須站穩 200 日線上方（200D乖離 &gt; 0%）且年線斜率 ≥ -1.0% 才列為 Stage 2A；未過 200D 線一律歸入 Stage 1B 觀察，不作主升突破追買。
+      </div>
+      <div class="check-card">
+        <strong>2. 追漲及格比：</strong>新開倉 Stage 2A 標的之 50 日線乖離率須介乎 <strong>+2% 至 +8%</strong> 黃金起漲區，嚴禁追買乖離率逾 <strong>+12%</strong> 之標的。
+      </div>
+      <div class="check-card">
+        <strong>3. 量能真偽驗證：</strong>突破日成交量須達 20 日均量 <strong>1.5x 至 3.5x</strong> 健康放量，排除低於 <strong>1.2x</strong> 無量虛破與高於 <strong>5.0x</strong> 衝高派發。
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const RAW_DATA = {data_json};
+    let currentFilter = 'Stage 2A';
+
+    if (RAW_DATA.filter(r => r.stage.startsWith('Stage 2A')).length === 0) {{
+      currentFilter = 'ALL';
+    }}
+
+    function syncActiveTab() {{
+      document.querySelectorAll('.tab').forEach(btn => {{
+        btn.classList.toggle('active', btn.dataset.filter === currentFilter);
+      }});
+    }}
+
+    function setFilter(filterVal, btn) {{
+      currentFilter = filterVal;
+      syncActiveTab();
+      renderTable();
+    }}
+
+    function getFilteredData() {{
+      const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+      return RAW_DATA.filter(row => {{
+        const matchStage = currentFilter === 'ALL' || row.stage.startsWith(currentFilter);
+        const matchKw = !kw || row.ticker.toLowerCase().includes(kw) || row.name.toLowerCase().includes(kw);
+        return matchStage && matchKw;
+      }});
+    }}
+
+    function formatPct(val) {{
+      if (val > 0) return `<span class="up">+${{val.toFixed(2)}}%</span>`;
+      if (val < 0) return `<span class="down">${{val.toFixed(2)}}%</span>`;
+      return `<span class="neutral">0.00%</span>`;
+    }}
+
+    function renderTable() {{
+      const rows = getFilteredData();
+      const tbody = document.getElementById('tableBody');
+      if (rows.length === 0) {{
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">目前篩選條件下暫無符合標的</td></tr>`;
+        return;
+      }}
+
+      tbody.innerHTML = rows.map(r => {{
+        let nbHtml = `<span class="badge b-nb-flat">北水持平/待更新</span>`;
+        if (r.nb_val !== null && r.nb_val !== undefined) {{
+          if (r.nb_val > 0) nbHtml = `<span class="badge b-nb-in">北水淨買 +${{r.nb_val.toFixed(1)}}M</span>`;
+          else if (r.nb_val < 0) nbHtml = `<span class="badge b-nb-out">北水淨賣 ${{r.nb_val.toFixed(1)}}M</span>`;
+        }}
+
+        let stageBadge = `<span class="badge b-stage-other">${{r.stage}}</span>`;
+        if (r.stage.startsWith('Stage 2A')) stageBadge = `<span class="badge b-stage-2a">🚀 ${{r.stage}}</span>`;
+        else if (r.stage.startsWith('Stage 1B')) stageBadge = `<span class="badge b-stage-1b">🔍 ${{r.stage}}</span>`;
+        else if (r.stage.startsWith('Stage 2B')) stageBadge = `<span class="badge b-stage-2b">📈 ${{r.stage}}</span>`;
+
+        let volBadgeClass = 'b-vol-weak';
+        if (r.vol_tag === '健康放量') volBadgeClass = 'b-vol-ok';
+        else if (r.vol_tag === '天量脈衝' || r.vol_tag === '放量活躍') volBadgeClass = 'b-vol-warn';
+
+        const chgClass = r.pct_chg > 0 ? 'up' : (r.pct_chg < 0 ? 'down' : 'neutral');
+        const chgSign = r.pct_chg > 0 ? '+' : '';
+        const slopeSign = r.slope_200 > 0 ? '+' : '';
+
+        return `
+          <tr>
+            <td>
+              <div class="tk-code">${{r.ticker}}</div>
+              <div class="tk-name">${{r.name}}</div>
+            </td>
+            <td>
+              <div><span class="badge b-ggt">港股通標的</span></div>
+              <div>${{nbHtml}}</div>
+            </td>
+            <td>
+              <div style="font-weight:700; font-size:0.95rem;">${{r.close.toFixed(2)}}</div>
+              <div class="${{chgClass}}" style="font-size:0.8rem;">${{chgSign}}${{r.pct_chg.toFixed(2)}}%</div>
+            </td>
+            <td>${{stageBadge}}</td>
+            <td>
+              <div><span class="badge b-mom">${{r.momentum_tag}}</span></div>
+              <div style="font-size:0.8rem; color:#cbd5e1;">200D(${{slopeSign}}${{r.slope_200.toFixed(1)}}%) · ${{r.rs_status}}</div>
+            </td>
+            <td>${{formatPct(r.bias_50)}}</td>
+            <td>${{formatPct(r.bias_200)}}</td>
+            <td>
+              <div style="font-weight:700;">${{r.vol_ratio.toFixed(2)}}x</div>
+              <div><span class="badge ${{volBadgeClass}}">${{r.vol_tag}}</span></div>
+            </td>
+            <td style="color:#94a3b8; font-size:0.82rem;">${{r.gap}}</td>
+            <td class="advice-cell">${{r.advice}}</td>
+          </tr>
+        `;
+      }}).join('');
+    }}
+
+    function exportExcel(filteredOnly) {{
+      const target = filteredOnly ? getFilteredData() : RAW_DATA;
+      const formatted = target.map(r => ({{
+        "代號": r.ticker,
+        "名稱": r.name,
+        "北水淨買賣(M)": r.nb_val !== null ? r.nb_val : "持平",
+        "收盤價(HK$)": r.close,
+        "漲跌幅(%)": r.pct_chg,
+        "四階段判定": r.stage,
+        "200D斜率(%)": r.slope_200,
+        "RS強度": r.rs_status,
+        "50日線乖離(%)": r.bias_50,
+        "200日線乖離(%)": r.bias_200,
+        "量比(20D)": r.vol_ratio,
+        "量能狀態": r.vol_tag,
+        "未補缺口": r.gap,
+        "買賣條件與風控建議": r.advice
+      }}));
+
+      if (typeof XLSX !== 'undefined') {{
+        const ws = XLSX.utils.json_to_sheet(formatted);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "港股通四階段掃描");
+        const suffix = filteredOnly ? "篩選" : "全部";
+        XLSX.writeFile(wb, `港股通四階段監察_${{suffix}}_${{new Date().toISOString().slice(0, 10)}}.xlsx`);
+      }} else {{
+        alert("Excel 匯出元件載入中，請稍後再試。");
+      }}
+    }}
+
+    syncActiveTab();
+    renderTable();
+  </script>
+</body>
+</html>
+"""
+
+    with open(output_path, "w", encoding="utf-8") as f:
+        f.write(html_content)
+    print(f"[INFO] 儀表板已成功輸出至 {output_path}")
+
+
+if __name__ == "__main__":
+    scan_records = run_market_scan()
+    build_html_dashboard(scan_records, output_path="index.html")
