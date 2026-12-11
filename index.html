@@ -3,744 +3,368 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>港股通 Stan Weinstein 四階段分析掃描儀表板</title>
-  <!-- 引入 SheetJS 用於前端直接生成標準 .xlsx 檔案 -->
-  <script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+  <title>港股通 Stan Weinstein 四階段量化監察儀表板</title>
+  <script src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
   <style>
     :root {
-      --bg: #0f172a;
-      --surface: #1e293b;
-      --surface-alt: #162032;
-      --border: #334155;
-      --text: #f1f5f9;
-      --text-muted: #94a3b8;
-      /* 港股習慣：綠升紅跌 */
-      --up: #22c55e;
-      --up-bg: rgba(34, 197, 94, 0.14);
-      --down: #ef4444;
-      --down-bg: rgba(239, 68, 68, 0.14);
-      --warn: #f59e0b;
-      --warn-bg: rgba(245, 158, 11, 0.15);
-      --accent: #38bdf8;
-      --accent-bg: rgba(56, 189, 248, 0.15);
+      --bg-main: #0b1120;
+      --bg-card: #111827;
+      --bg-row-hover: #1e293b;
+      --border: #1f2937;
+      --text-main: #f1f5f9;
+      --text-sub: #94a3b8;
+      --up-green: #10b981;
+      --down-red: #ef4444;
+      --accent-blue: #3b82f6;
+      --accent-amber: #f59e0b;
     }
-
     * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang HK", "Microsoft JhengHei", sans-serif;
-      background-color: var(--bg);
-      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang HK", "Microsoft JhengHei", sans-serif;
+      background: var(--bg-main);
+      color: var(--text-main);
+      padding: 18px;
       line-height: 1.5;
-      padding: 20px;
     }
-
-    .container { max-width: 1520px; margin: 0 auto; }
-
-    header {
+    .header {
       display: flex;
       flex-wrap: wrap;
       justify-content: space-between;
-      align-items: flex-end;
+      align-items: center;
       gap: 12px;
-      padding-bottom: 16px;
-      border-bottom: 1px solid var(--border);
+      margin-bottom: 16px;
+      padding: 16px 20px;
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+    }
+    .title-area h1 {
+      font-size: 1.25rem;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .title-area .meta {
+      font-size: 0.82rem;
+      color: var(--text-sub);
+      margin-top: 4px;
+    }
+    .controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+    .search-box {
+      background: #0f172a;
+      border: 1px solid #334155;
+      color: #f8fafc;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.88rem;
+      width: 240px;
+    }
+    .search-box:focus { outline: none; border-color: var(--accent-blue); }
+    .btn {
+      border: none;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      font-weight: 600;
+      cursor: pointer;
+      color: #fff;
+      transition: opacity 0.15s;
+    }
+    .btn:hover { opacity: 0.88; }
+    .btn-green { background: #059669; }
+    .btn-blue { background: #2563eb; }
+    .filter-tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .tab {
+      background: var(--bg-card);
+      border: 1px solid #334155;
+      color: var(--text-sub);
+      padding: 6px 14px;
+      border-radius: 20px;
+      font-size: 0.84rem;
+      cursor: pointer;
+    }
+    .tab.active {
+      background: #1d4ed8;
+      border-color: #3b82f6;
+      color: #fff;
+      font-weight: 600;
+    }
+    .table-wrap {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
       margin-bottom: 20px;
     }
-    header h1 { font-size: 1.55rem; font-weight: 700; letter-spacing: 0.3px; }
-    header p { color: var(--text-muted); font-size: 0.9rem; margin-top: 4px; }
-    .meta-badges { display: flex; flex-wrap: wrap; gap: 10px; font-size: 0.85rem; color: var(--text-muted); }
-    .meta-badge {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      padding: 5px 12px;
-      border-radius: 6px;
-    }
-
-    .macro-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-      gap: 16px;
-      margin-bottom: 22px;
-    }
-    .macro-card {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 16px 18px;
-    }
-    .macro-card h2 {
-      font-size: 0.88rem;
-      color: var(--text-muted);
-      font-weight: 600;
-      margin-bottom: 8px;
-    }
-    .macro-main {
-      display: flex;
-      justify-content: space-between;
-      align-items: baseline;
-      margin-bottom: 6px;
-    }
-    .macro-ticker { font-size: 1.25rem; font-weight: 700; }
-    .macro-status {
-      font-size: 0.85rem;
-      font-weight: 600;
-      padding: 3px 9px;
-      border-radius: 5px;
-    }
-    .macro-desc { font-size: 0.84rem; color: var(--text-muted); }
-    .breadth-bar {
-      display: flex;
-      height: 10px;
-      border-radius: 5px;
-      overflow: hidden;
-      background: #334155;
-      margin: 10px 0 8px;
-    }
-    .breadth-bull { background: var(--up); }
-    .breadth-bear { background: var(--down); }
-
-    .controls-panel {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 14px 16px;
-      margin-bottom: 16px;
-    }
-    .tab-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin-bottom: 12px;
-    }
-    .tab-btn {
-      background: var(--surface-alt);
-      color: var(--text-muted);
-      border: 1px solid var(--border);
-      padding: 7px 13px;
-      border-radius: 7px;
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      min-width: 1180px;
       font-size: 0.86rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
     }
-    .tab-btn:hover { border-color: var(--accent); color: var(--text); }
-    .tab-btn.active {
-      background: var(--accent-bg);
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-
-    .quant-row {
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      padding-top: 10px;
-      border-top: 1px dashed var(--border);
-    }
-    .quant-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
-    .toggle-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text-muted);
-      padding: 5px 11px;
-      border-radius: 20px;
-      font-size: 0.82rem;
-      cursor: pointer;
-      user-select: none;
-    }
-    .toggle-chip.checked {
-      background: var(--up-bg);
-      border-color: var(--up);
-      color: var(--up);
-      font-weight: 600;
-    }
-
-    .right-tools {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 8px;
-    }
-    .search-input {
-      background: var(--bg);
-      border: 1px solid var(--border);
-      color: var(--text);
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.85rem;
-      min-width: 220px;
-    }
-    .search-input:focus { outline: none; border-color: var(--accent); }
-
-    .export-btn {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      background: var(--up-bg);
-      border: 1px solid var(--up);
-      color: var(--up);
-      padding: 6px 12px;
-      border-radius: 6px;
-      font-size: 0.83rem;
-      font-weight: 600;
-      cursor: pointer;
-      transition: all 0.15s;
-      white-space: nowrap;
-    }
-    .export-btn:hover {
-      background: var(--up);
-      color: #0f172a;
-    }
-    .export-btn.secondary {
-      background: var(--accent-bg);
-      border-color: var(--accent);
-      color: var(--accent);
-    }
-    .export-btn.secondary:hover {
-      background: var(--accent);
-      color: #0f172a;
-    }
-
-    .table-wrapper {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      overflow-x: auto;
-      margin-bottom: 22px;
-    }
-    table { width: 100%; border-collapse: collapse; font-size: 0.86rem; }
-    thead th {
-      background: var(--surface-alt);
-      color: var(--text-muted);
+    th {
+      background: #0f172a;
+      color: #94a3b8;
       font-weight: 600;
       text-align: left;
-      padding: 12px 12px;
+      padding: 12px 14px;
       border-bottom: 1px solid var(--border);
       white-space: nowrap;
     }
-    tbody td {
-      padding: 11px 12px;
-      border-bottom: 1px solid rgba(51, 65, 85, 0.55);
+    td {
+      padding: 12px 14px;
+      border-bottom: 1px solid var(--border);
       vertical-align: middle;
     }
-    tbody tr:hover { background: rgba(56, 189, 248, 0.05); }
-
-    .text-up { color: var(--up); font-weight: 600; }
-    .text-down { color: var(--down); font-weight: 600; }
-    .text-warn { color: var(--warn); font-weight: 600; }
-    .text-muted { color: var(--text-muted); font-size: 0.78rem; }
-
+    tr:hover { background: var(--bg-row-hover); }
+    .tk-code { font-weight: 700; font-size: 0.95rem; color: #f8fafc; }
+    .tk-name { font-size: 0.76rem; color: var(--text-sub); max-width: 210px; }
     .badge {
       display: inline-block;
-      padding: 2px 7px;
-      border-radius: 4px;
-      font-size: 0.76rem;
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 0.75rem;
       font-weight: 600;
       white-space: nowrap;
     }
-    .badge-up { background: var(--up-bg); color: var(--up); }
-    .badge-down { background: var(--down-bg); color: var(--down); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn); }
-    .badge-info { background: var(--accent-bg); color: var(--accent); }
+    .b-ggt { background: rgba(59, 130, 246, 0.16); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.35); }
+    .b-nb-in { background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 4px; }
+    .b-nb-out { background: rgba(239, 68, 68, 0.18); color: #f87171; margin-top: 4px; }
+    .b-nb-flat { background: rgba(148, 163, 184, 0.15); color: #94a3b8; margin-top: 4px; }
+    .b-stage-2a { background: rgba(16, 185, 129, 0.2); color: #34d399; border: 1px solid rgba(16, 185, 129, 0.4); }
+    .b-stage-1b { background: rgba(245, 158, 11, 0.2); color: #fbbf24; border: 1px solid rgba(245, 158, 11, 0.4); }
+    .b-stage-2b { background: rgba(59, 130, 246, 0.2); color: #60a5fa; border: 1px solid rgba(59, 130, 246, 0.4); }
+    .b-stage-other { background: rgba(148, 163, 184, 0.16); color: #cbd5e1; }
+    .b-mom { background: rgba(16, 185, 129, 0.16); color: #34d399; margin-bottom: 3px; }
+    .b-vol-ok { background: rgba(16, 185, 129, 0.18); color: #34d399; margin-top: 3px; }
+    .b-vol-warn { background: rgba(245, 158, 11, 0.2); color: #fbbf24; margin-top: 3px; }
+    .b-vol-weak { background: rgba(148, 163, 184, 0.18); color: #94a3b8; margin-top: 3px; }
+    .up { color: var(--up-green); font-weight: 700; }
+    .down { color: var(--down-red); font-weight: 700; }
+    .neutral { color: var(--text-sub); }
+    .advice-cell { max-width: 310px; font-size: 0.82rem; color: #e2e8f0; line-height: 1.45; }
 
-    .advice-cell { max-width: 340px; line-height: 1.45; font-size: 0.83rem; }
-
-    .checklist-card {
-      background: var(--surface);
+    .checklist-panel {
+      background: var(--bg-card);
       border: 1px solid var(--border);
-      border-radius: 10px;
+      border-radius: 12px;
       padding: 18px 20px;
     }
-    .checklist-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
+    .checklist-title {
+      font-size: 1rem;
+      font-weight: 700;
       margin-bottom: 12px;
+      color: #f8fafc;
     }
-    .checklist-header h3 { font-size: 1.02rem; }
-    .reset-btn {
-      background: transparent;
-      border: 1px solid var(--border);
-      color: var(--text-muted);
-      padding: 5px 12px;
-      border-radius: 6px;
-      font-size: 0.82rem;
-      cursor: pointer;
-    }
-    .reset-btn:hover { border-color: var(--down); color: var(--down); }
     .checklist-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(380px, 1fr));
-      gap: 10px;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 12px;
     }
-    .check-item {
-      display: flex;
-      align-items: flex-start;
-      gap: 10px;
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      padding: 10px 12px;
-      border-radius: 7px;
-      cursor: pointer;
-      font-size: 0.86rem;
+    .check-card {
+      background: #0f172a;
+      border: 1px solid #1e293b;
+      border-radius: 10px;
+      padding: 12px 15px;
+      font-size: 0.84rem;
+      color: #cbd5e1;
     }
-    .check-item input { margin-top: 3px; accent-color: var(--up); width: 16px; height: 16px; }
-    .check-item.done span { text-decoration: line-through; color: var(--text-muted); }
+    .check-card strong { color: #60a5fa; }
   </style>
 </head>
 <body>
-<div class="container">
-  <header>
-    <div>
-      <h1>港股通 Stan Weinstein 現代版四階段分析儀表板</h1>
-      <p>盈富基金 (2800.HK) 基準 · 南方恒生科技 (3033.HK) 相對強度 · 200日線斜率共振與分級止盈（綠升紅跌）</p>
-    </div>
-    <div class="meta-badges">
-      <div class="meta-badge" id="dataSourceBadge">數據源：檢測中...</div>
-      <div class="meta-badge" id="poolCount">股票池：載入中...</div>
-      <div class="meta-badge" id="updateTime">更新時間：載入中...</div>
-    </div>
-  </header>
 
-  <section class="macro-grid">
-    <div class="macro-card">
-      <h2>1. 大盤趨勢基準（見樹先見林）</h2>
-      <div class="macro-main">
-        <span class="macro-ticker">2800.HK <span id="hsiPrice" style="font-size:0.95rem;font-weight:500;">-</span></span>
-        <span class="macro-status badge-up" id="hsiStage">-</span>
-      </div>
-      <div class="macro-desc" id="hsiAdvice">載入大盤環境評估中...</div>
+  <div class="header">
+    <div class="title-area">
+      <h1>📊 港股通四階段量化監察儀表板（Weinstein 現代版）</h1>
+      <div class="meta">最後更新：2026-12-11 10:12 HKT ｜ 有效掃描：69 隻 ｜ Stage 2A 突破：0 隻 ｜ Stage 1B 試探：1 隻 ｜ 綠升紅跌</div>
     </div>
-
-    <div class="macro-card">
-      <h2>2. 科技板塊相對強度（對比 2800.HK）</h2>
-      <div class="macro-main">
-        <span class="macro-ticker">3033.HK <span id="hstechPrice" style="font-size:0.95rem;font-weight:500;">-</span></span>
-        <span class="macro-status badge-info" id="hstechRsStatus">-</span>
-      </div>
-      <div class="macro-desc" id="hstechAdvice">載入板塊風格輪動評估中...</div>
+    <div class="controls">
+      <input type="text" id="searchInput" class="search-box" placeholder="搜尋代號 (如 9660、1816) 或名稱..." oninput="renderTable()" />
+      <button class="btn btn-green" onclick="exportExcel(true)">📥 匯出篩選 Excel</button>
+      <button class="btn btn-blue" onclick="exportExcel(false)">📦 匯出全部 Excel</button>
     </div>
+  </div>
 
-    <div class="macro-card">
-      <h2>3. 港股通四階段市場廣度</h2>
-      <div class="macro-main">
-        <span class="macro-ticker" id="breadthSummary">-</span>
-        <span class="text-muted" id="breadthRatioText">-</span>
-      </div>
-      <div class="breadth-bar">
-        <div class="breadth-bull" id="bullBar" style="width:0%"></div>
-        <div style="flex:1"></div>
-        <div class="breadth-bear" id="bearBar" style="width:0%"></div>
-      </div>
-      <div class="macro-desc">多頭（Stage 2A/2）佔比擴大代表升勢具廣泛資金支撐；若收窄則防範權重股虛撐。</div>
-    </div>
-  </section>
+  <div class="filter-tabs" id="filterTabs">
+    <button class="tab active" data-filter="ALL" onclick="setFilter('ALL', this)">全部 (69)</button>
+    <button class="tab" data-filter="Stage 2A" onclick="setFilter('Stage 2A', this)">🚀 Stage 2A 突破 (0)</button>
+    <button class="tab" data-filter="Stage 1B" onclick="setFilter('Stage 1B', this)">🔍 Stage 1B 築底試探 (1)</button>
+    <button class="tab" data-filter="Stage 2B" onclick="setFilter('Stage 2B', this)">📈 Stage 2B 趨勢延續 (5)</button>
+  </div>
 
-  <section class="controls-panel">
-    <div class="tab-row" id="tabContainer">
-      <button class="tab-btn active" data-filter="all">全部港股通</button>
-      <button class="tab-btn" data-filter="stage2a">🚀 Stage 2A 突破</button>
-      <button class="tab-btn" data-filter="stage2">📈 Stage 2 多頭</button>
-      <button class="tab-btn" data-filter="gap">⚡ 早期跳空未補</button>
-      <button class="tab-btn" data-filter="northbound">💰 北水增持</button>
-      <button class="tab-btn" data-filter="warning">⚠️ 破50日線 / 2B止盈</button>
-      <button class="tab-btn" data-filter="stage4">🔻 Stage 4A / 空頭</button>
-    </div>
-
-    <div class="quant-row">
-      <div class="quant-toggles">
-        <div class="toggle-chip" id="toggleResonance">🏆 黃金共振（200D走平/向上 + RS領先）</div>
-        <div class="toggle-chip" id="toggleGoldenEntry">🎯 黃金起漲區（50D乖離 +2%~+8% & 量比 1.5x~3.5x）</div>
-        <div class="toggle-chip" id="toggleFilterFake">🛡️ 過濾假突破（排除量比低於1.2x / 天量派發 / 北水淨流出）</div>
-      </div>
-      <div class="right-tools">
-        <input type="text" class="search-input" id="searchInput" placeholder="搜尋代號（如 9660、1816）或名稱..." />
-        <button class="export-btn" id="exportFilteredBtn" title="匯出目前畫面篩選出的股票清單">📥 匯出篩選 Excel</button>
-        <button class="export-btn secondary" id="exportAllBtn" title="匯出全部港股通掃描結果">📊 匯出全部 Excel</button>
-      </div>
-    </div>
-  </section>
-
-  <section class="table-wrapper">
+  <div class="table-wrap">
     <table>
       <thead>
         <tr>
           <th>代號 / 名稱</th>
-          <th>賽道與北水動向</th>
+          <th>資格與北水動向</th>
           <th>收盤價 (HK$)</th>
           <th>四階段判定</th>
-          <th>200D斜率 & RS 強度</th>
+          <th>200D斜率 &amp; RS 強度</th>
           <th>50日線乖離</th>
           <th>200日線乖離</th>
           <th>量比 (20D)</th>
           <th>未補缺口</th>
-          <th>實戰操作與風控建議</th>
+          <th>買賣條件與風控建議</th>
         </tr>
       </thead>
-      <tbody id="stockTableBody">
-        <tr><td colspan="10" style="text-align:center;padding:24px;color:#94a3b8;">正在讀取實盤掃描數據...</td></tr>
-      </tbody>
+      <tbody id="tableBody"></tbody>
     </table>
-  </section>
+  </div>
 
-  <section class="checklist-card">
-    <div class="checklist-header">
-      <h3>港股通盤前與持倉紀律清單（量化核對）</h3>
-      <button class="reset-btn" id="resetChecklistBtn">重置勾選</button>
+  <div class="checklist-panel">
+    <div class="checklist-title">📋 港股通盤前與持倉紀律清單（量化核對）</div>
+    <div class="checklist-grid">
+      <div class="check-card">
+        <strong>1. 兄先弟後：</strong>必須站穩 200 日線上方（200D乖離 &gt; 0%）且年線斜率 ≥ -1.0% 才列為 Stage 2A；未過 200D 線一律歸入 Stage 1B 觀察，不作主升突破追買。
+      </div>
+      <div class="check-card">
+        <strong>2. 追漲及格比：</strong>新開倉 Stage 2A 標的之 50 日線乖離率須介乎 <strong>+2% 至 +8%</strong> 黃金起漲區，嚴禁追買乖離率逾 <strong>+12%</strong> 之標的。
+      </div>
+      <div class="check-card">
+        <strong>3. 量能真偽驗證：</strong>突破日成交量須達 20 日均量 <strong>1.5x 至 3.5x</strong> 健康放量，排除低於 <strong>1.2x</strong> 無量虛破與高於 <strong>5.0x</strong> 衝高派發。
+      </div>
     </div>
-    <div class="checklist-grid" id="checklistContainer"></div>
-  </section>
-</div>
+  </div>
 
-<script>
-  const CHECKLIST_ITEMS = [
-    "1. 見樹先見林：確認 2800.HK 處於 Stage 2 多頭環境（若大盤轉弱，個股無量初破50D線亦須直接減倉）。",
-    "2. 起漲盈虧比：新開倉 Stage 2A 標的之 50 日線乖離率須介乎 +2% 至 +8%，嚴禁追買乖離高於 +12% 之標的。",
-    "3. 量能真偽驗證：確認突破當日 20 日量比達 1.5x 至 3.5x 飽滿放量，排除低於 1.2x 無量虛破或高於 5.0x 長上影派發。",
-    "4. 大升浪雙因子：優先重倉「200日線走平/向上 + RS領先創高」之黃金共振股（單隻上限 10%-15%），200D仍向下者僅輕倉試探。",
-    "5. 北水 T+2 驗證：結合盤後十大成交活躍股與近 3-5 日北水淨流入趨勢，避開「股價破頂、北水淨賣出」背離陷阱。",
-    "6. 分級止盈紀律：觸發 Level 1（2B假突破/乖離逾18%滯漲）先減 30%-50%；確認破 50 日線（Level 3）果斷減至底倉。"
-  ];
+  <script>
+    const RAW_DATA = [{"ticker": "2276.HK", "name": "CONANT OPTICAL (康耐特光學)", "nb_val": null, "close": 38.14, "pct_chg": 0.37, "stage": "Stage 1B 築底試探", "momentum_tag": "早期反轉", "slope_200": -6.0, "rs_status": "RS強勢領先", "bias_50": 7.75, "bias_200": -6.63, "vol_ratio": 0.18, "vol_tag": "量能偏弱", "gap": "無", "advice": "【未站穩年線／觀察】屬低位反彈非標準Stage 2A，須待放量站穩200D線再考慮。"}, {"ticker": "0669.HK", "name": "TECHTRONIC IND (創科實業)", "nb_val": null, "close": 137.4, "pct_chg": -4.18, "stage": "Stage 2B 趨勢延續", "momentum_tag": "趨勢跟進", "slope_200": 2.5, "rs_status": "RS強勢領先", "bias_50": 1.02, "bias_200": 9.55, "vol_ratio": 0.24, "vol_tag": "量能偏弱", "gap": "136.10-137.30 (+0.9%)", "advice": "【謹慎防虛突破】50D乖離動能不足(+1.02%<+2%)、量能不足(0.24x<1.2x)，須待盤中補量至1.5x以上再作確認。"}, {"ticker": "2319.HK", "name": "MENGNIU DAIRY (蒙牛乳業)", "nb_val": null, "close": 22.68, "pct_chg": -0.61, "stage": "Stage 2B 趨勢延續", "momentum_tag": "趨勢跟進", "slope_200": 3.7, "rs_status": "RS強勢領先", "bias_50": 10.35, "bias_200": 26.79, "vol_ratio": 0.22, "vol_tag": "量能偏弱", "gap": "無", "advice": "【謹慎防虛突破】50D乖離偏高(+10.35%>+8%)、量能不足(0.22x<1.2x)，須待盤中補量至1.5x以上再作確認。"}, {"ticker": "6160.HK", "name": "BEIGENE (百濟神州)", "nb_val": null, "close": 263.4, "pct_chg": -0.83, "stage": "Stage 2B 趨勢延續", "momentum_tag": "趨勢跟進", "slope_200": 2.4, "rs_status": "RS領先創高", "bias_50": 10.81, "bias_200": 30.42, "vol_ratio": 0.19, "vol_tag": "量能偏弱", "gap": "無", "advice": "【謹慎防虛突破】50D乖離偏高(+10.81%>+8%)、量能不足(0.19x<1.2x)，須待盤中補量至1.5x以上再作確認。"}, {"ticker": "2020.HK", "name": "ANTA SPORTS PRODUCTS LIMITED -HKD TRADED SHARES", "nb_val": null, "close": 81.1, "pct_chg": -0.98, "stage": "Stage 2B 趨勢延續", "momentum_tag": "趨勢跟進", "slope_200": 0.5, "rs_status": "RS強勢領先", "bias_50": 4.36, "bias_200": 7.47, "vol_ratio": 0.14, "vol_tag": "量能偏弱", "gap": "無", "advice": "【謹慎防虛突破】雖50D乖離(+4.36%)處黃金區，惟量能不足(0.14x<1.2x)，須待盤中補量至1.5x以上再作確認。"}, {"ticker": "1997.HK", "name": "WHARF REAL ESTATE INVESTMENT COMPANY LIMITED", "nb_val": null, "close": 32.76, "pct_chg": -0.61, "stage": "Stage 2B 趨勢延續", "momentum_tag": "趨勢跟進", "slope_200": 2.5, "rs_status": "RS強勢領先", "bias_50": 3.25, "bias_200": 21.05, "vol_ratio": 0.08, "vol_tag": "量能偏弱", "gap": "無", "advice": "【謹慎防虛突破】雖50D乖離(+3.25%)處黃金區，惟量能不足(0.08x<1.2x)，須待盤中補量至1.5x以上再作確認。"}, {"ticker": "2269.HK", "name": "WUXI BIO (藥明生物)", "nb_val": null, "close": 44.68, "pct_chg": -2.27, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 1.4, "rs_status": "RS強勢領先", "bias_50": -5.57, "bias_200": 9.11, "vol_ratio": 0.2, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "3988.HK", "name": "BANK OF CHINA (中國銀行)", "nb_val": null, "close": 5.68, "pct_chg": -0.7, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 3.0, "rs_status": "RS走弱", "bias_50": -4.79, "bias_200": 7.4, "vol_ratio": 0.14, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0939.HK", "name": "CCB (建設銀行)", "nb_val": null, "close": 9.79, "pct_chg": -0.41, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 2.9, "rs_status": "RS強勢領先", "bias_50": -1.36, "bias_200": 11.36, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2359.HK", "name": "WUXI APPTEC (藥明康德)", "nb_val": null, "close": 183.1, "pct_chg": -0.92, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 4.9, "rs_status": "RS走弱", "bias_50": -6.14, "bias_200": 13.93, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1398.HK", "name": "ICBC (工商銀行)", "nb_val": null, "close": 7.46, "pct_chg": -0.6, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 2.4, "rs_status": "RS走弱", "bias_50": -2.84, "bias_200": 6.42, "vol_ratio": 0.11, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "3968.HK", "name": "CM BANK (招商銀行)", "nb_val": null, "close": 51.85, "pct_chg": -0.38, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 1.2, "rs_status": "RS強勢領先", "bias_50": -1.84, "bias_200": 5.29, "vol_ratio": 0.09, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1093.HK", "name": "CSPC PHARMA (石藥集團)", "nb_val": null, "close": 8.35, "pct_chg": -2.28, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": -1.6, "rs_status": "RS強勢領先", "bias_50": -1.14, "bias_200": 0.56, "vol_ratio": 0.07, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1816.HK", "name": "CGN POWER (中廣核電力)", "nb_val": null, "close": 3.31, "pct_chg": -0.3, "stage": "Stage 3 頂部震盪", "momentum_tag": "趨勢跟進", "slope_200": 1.0, "rs_status": "RS強勢領先", "bias_50": -0.94, "bias_200": 5.43, "vol_ratio": 0.04, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0175.HK", "name": "GEELY AUTO (吉利汽車)", "nb_val": null, "close": 12.82, "pct_chg": 1.99, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.8, "rs_status": "RS強勢領先", "bias_50": -7.32, "bias_200": -27.06, "vol_ratio": 0.36, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0992.HK", "name": "LENOVO GROUP (聯想集團)", "nb_val": null, "close": 17.06, "pct_chg": -7.13, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": 4.4, "rs_status": "RS走弱", "bias_50": -22.89, "bias_200": -18.03, "vol_ratio": 0.36, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1299.HK", "name": "AIA (友邦保險)", "nb_val": null, "close": 71.3, "pct_chg": -4.1, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.1, "rs_status": "RS走弱", "bias_50": -3.82, "bias_200": -7.7, "vol_ratio": 0.36, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "6862.HK", "name": "HAIDILAO (海底撈)", "nb_val": null, "close": 9.96, "pct_chg": -0.05, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -4.7, "rs_status": "RS領先創高", "bias_50": 3.33, "bias_200": -14.76, "vol_ratio": 0.34, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0388.HK", "name": "HKEX (香港交易所)", "nb_val": null, "close": 351.8, "pct_chg": -3.19, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.1, "rs_status": "RS走弱", "bias_50": -5.25, "bias_200": -9.57, "vol_ratio": 0.29, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9888.HK", "name": "BIDU-SW (百度集團-SW)", "nb_val": null, "close": 59.8, "pct_chg": -4.78, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -7.4, "rs_status": "RS走弱", "bias_50": -18.1, "bias_200": -41.14, "vol_ratio": 0.28, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "3690.HK", "name": "MEITUAN-W (美團-W)", "nb_val": null, "close": 68.75, "pct_chg": 1.48, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.1, "rs_status": "RS強勢領先", "bias_50": -2.69, "bias_200": -12.14, "vol_ratio": 0.26, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0941.HK", "name": "CHINA MOBILE (中國移動)", "nb_val": null, "close": 77.15, "pct_chg": -0.52, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": 0.6, "rs_status": "RS強勢領先", "bias_50": -2.62, "bias_200": -1.17, "vol_ratio": 0.25, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2318.HK", "name": "PING AN (中國平安)", "nb_val": null, "close": 50.7, "pct_chg": -1.55, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -2.8, "rs_status": "RS強勢領先", "bias_50": -0.77, "bias_200": -8.03, "vol_ratio": 0.24, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0981.HK", "name": "SMIC (中芯國際)", "nb_val": null, "close": 49.1, "pct_chg": -4.47, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.3, "rs_status": "RS強勢領先", "bias_50": -2.81, "bias_200": -23.39, "vol_ratio": 0.22, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2628.HK", "name": "CHINA LIFE (中國人壽)", "nb_val": null, "close": 22.18, "pct_chg": -3.14, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.6, "rs_status": "RS強勢領先", "bias_50": -7.36, "bias_200": -17.08, "vol_ratio": 0.22, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "6690.HK", "name": "HAIER SMARTHOME (海爾智家)", "nb_val": null, "close": 22.26, "pct_chg": 3.15, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -1.7, "rs_status": "RS領先創高", "bias_50": 7.0, "bias_200": 6.89, "vol_ratio": 0.22, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9866.HK", "name": "NIO-SW (蔚來-SW)", "nb_val": null, "close": 19.54, "pct_chg": 3.55, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.6, "rs_status": "RS走弱", "bias_50": -18.29, "bias_200": -46.09, "vol_ratio": 0.22, "vol_tag": "量能偏弱", "gap": "18.99-19.23 (+1.3%)", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0762.HK", "name": "CHINA UNICOM (中國聯通)", "nb_val": null, "close": 5.03, "pct_chg": -1.28, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.1, "rs_status": "RS走弱", "bias_50": -6.51, "bias_200": -21.67, "vol_ratio": 0.2, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0700.HK", "name": "TENCENT (騰訊控股)", "nb_val": null, "close": 341.2, "pct_chg": -2.35, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.6, "rs_status": "RS走弱", "bias_50": -11.19, "bias_200": -23.42, "vol_ratio": 0.18, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1347.HK", "name": "HUA HONG SEMI (華虹半導體)", "nb_val": null, "close": 72.65, "pct_chg": -7.04, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -2.6, "rs_status": "RS走弱", "bias_50": -5.46, "bias_200": -35.81, "vol_ratio": 0.18, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0522.HK", "name": "ASMPT", "nb_val": null, "close": 82.45, "pct_chg": -4.35, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.0, "rs_status": "RS走弱", "bias_50": -26.82, "bias_200": -43.63, "vol_ratio": 0.16, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1109.HK", "name": "CHINA RES LAND (華潤置地)", "nb_val": null, "close": 26.7, "pct_chg": -1.04, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -0.4, "rs_status": "RS走弱", "bias_50": -9.73, "bias_200": -14.14, "vol_ratio": 0.16, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1211.HK", "name": "BYD COMPANY (比亞迪股份)", "nb_val": null, "close": 54.2, "pct_chg": -1.9, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.2, "rs_status": "RS走弱", "bias_50": -18.63, "bias_200": -36.73, "vol_ratio": 0.16, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2899.HK", "name": "ZIJIN MINING (紫金礦業)", "nb_val": null, "close": 24.72, "pct_chg": -3.29, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.8, "rs_status": "RS強勢領先", "bias_50": -11.14, "bias_200": -24.45, "vol_ratio": 0.16, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9992.HK", "name": "POP MART (泡泡瑪特)", "nb_val": null, "close": 131.5, "pct_chg": -1.5, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -5.7, "rs_status": "RS走弱", "bias_50": -6.1, "bias_200": -17.14, "vol_ratio": 0.16, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1772.HK", "name": "GANFENGLITHIUM (贛鋒鋰業)", "nb_val": null, "close": 18.72, "pct_chg": -2.6, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -8.3, "rs_status": "RS走弱", "bias_50": -19.09, "bias_200": -60.32, "vol_ratio": 0.15, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0268.HK", "name": "KINGDEE INT'L (金蝶國際)", "nb_val": null, "close": 7.82, "pct_chg": -2.68, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -5.2, "rs_status": "RS強勢領先", "bias_50": -5.1, "bias_200": -3.89, "vol_ratio": 0.14, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9961.HK", "name": "TRIP.COM-S (攜程集團-S)", "nb_val": null, "close": 332.2, "pct_chg": -2.35, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -3.6, "rs_status": "RS領先創高", "bias_50": 3.53, "bias_200": -6.84, "vol_ratio": 0.14, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1024.HK", "name": "KUAISHOU-W (快手-W)", "nb_val": null, "close": 20.44, "pct_chg": -2.57, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -11.6, "rs_status": "RS走弱", "bias_50": -19.83, "bias_200": -48.07, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "6060.HK", "name": "ZHONGAN ONLINE (眾安在線)", "nb_val": null, "close": 8.23, "pct_chg": -1.55, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -6.7, "rs_status": "RS走弱", "bias_50": -8.93, "bias_200": -24.34, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9868.HK", "name": "XPENG-W (小鵬汽車-W)", "nb_val": null, "close": 33.22, "pct_chg": -0.54, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -6.5, "rs_status": "RS走弱", "bias_50": -8.66, "bias_200": -35.56, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9880.HK", "name": "UBTECH ROBOTICS (優必選)", "nb_val": null, "close": 61.55, "pct_chg": -2.07, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -7.6, "rs_status": "RS強勢領先", "bias_50": -6.82, "bias_200": -31.19, "vol_ratio": 0.13, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0883.HK", "name": "CNOOC (中國海洋石油)", "nb_val": null, "close": 21.22, "pct_chg": -1.21, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -0.5, "rs_status": "RS強勢領先", "bias_50": -7.18, "bias_200": -11.35, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1810.HK", "name": "XIAOMI-W (小米集團-W)", "nb_val": null, "close": 23.82, "pct_chg": -1.89, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.2, "rs_status": "RS走弱", "bias_50": -10.88, "bias_200": -15.84, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "6166.HK", "name": "CIG (劍橋科技)", "nb_val": null, "close": 53.4, "pct_chg": -5.65, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.6, "rs_status": "RS走弱", "bias_50": -24.52, "bias_200": -45.48, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9618.HK", "name": "JD-SW (京東集團-SW)", "nb_val": null, "close": 103.8, "pct_chg": -1.52, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -0.7, "rs_status": "RS領先創高", "bias_50": 0.11, "bias_200": -6.3, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9660.HK", "name": "HORIZONROBOT-W (地平線機器人-W)", "nb_val": null, "close": 3.15, "pct_chg": -4.26, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -9.5, "rs_status": "RS強勢領先", "bias_50": -11.59, "bias_200": -38.67, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9999.HK", "name": "NTES-S (網易-S)", "nb_val": null, "close": 166.4, "pct_chg": -1.42, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -1.5, "rs_status": "RS強勢領先", "bias_50": -8.02, "bias_200": -10.82, "vol_ratio": 0.12, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0020.HK", "name": "SENSE TIME-W (商湯-W)", "nb_val": null, "close": 0.98, "pct_chg": -3.47, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -8.8, "rs_status": "RS走弱", "bias_50": -11.57, "bias_200": -36.27, "vol_ratio": 0.11, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1088.HK", "name": "CHINA SHENHUA (中國神華)", "nb_val": null, "close": 39.26, "pct_chg": 1.34, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": 0.0, "rs_status": "RS走弱", "bias_50": -5.74, "bias_200": -7.81, "vol_ratio": 0.11, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2331.HK", "name": "LI NING (李寧)", "nb_val": null, "close": 13.04, "pct_chg": -2.9, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -2.9, "rs_status": "RS領先創高", "bias_50": 10.62, "bias_200": -0.92, "vol_ratio": 0.11, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "3888.HK", "name": "KINGSOFT (金山軟件)", "nb_val": null, "close": 20.3, "pct_chg": -0.88, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -3.0, "rs_status": "RS走弱", "bias_50": -13.38, "bias_200": -15.16, "vol_ratio": 0.11, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0291.HK", "name": "CHINA RES BEER (華潤啤酒)", "nb_val": null, "close": 22.84, "pct_chg": -0.87, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -1.7, "rs_status": "RS領先創高", "bias_50": 12.29, "bias_200": 3.35, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1177.HK", "name": "SINO BIOPHARM (中國生物製藥)", "nb_val": null, "close": 5.89, "pct_chg": -1.92, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -1.4, "rs_status": "RS強勢領先", "bias_50": 8.13, "bias_200": 10.51, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2015.HK", "name": "LI AUTO-W (理想汽車-W)", "nb_val": null, "close": 41.98, "pct_chg": 0.91, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.3, "rs_status": "RS走弱", "bias_50": -6.14, "bias_200": -23.03, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9626.HK", "name": "BILIBILI-W (嗶哩嗶哩-W)", "nb_val": null, "close": 96.3, "pct_chg": 0.36, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -10.1, "rs_status": "RS強勢領先", "bias_50": -6.63, "bias_200": -32.03, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9926.HK", "name": "AKESO (康方生物)", "nb_val": null, "close": 85.65, "pct_chg": -2.89, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -3.5, "rs_status": "RS強勢領先", "bias_50": 2.76, "bias_200": -15.33, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "83.75-85.30 (+1.9%)", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "9988.HK", "name": "BABA-W (阿里巴巴-W)", "nb_val": null, "close": 82.9, "pct_chg": -2.81, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -6.3, "rs_status": "RS強勢領先", "bias_50": -13.11, "bias_200": -27.16, "vol_ratio": 0.1, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0241.HK", "name": "ALI HEALTH (阿里健康)", "nb_val": null, "close": 2.68, "pct_chg": -0.92, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -8.6, "rs_status": "RS強勢領先", "bias_50": -4.77, "bias_200": -22.59, "vol_ratio": 0.09, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0285.HK", "name": "BYD ELECTRONIC (比亞迪電子)", "nb_val": null, "close": 16.87, "pct_chg": -2.49, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -5.8, "rs_status": "RS走弱", "bias_50": -17.5, "bias_200": -31.52, "vol_ratio": 0.08, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0697.HK", "name": "SHOUCHENG (首程控股)", "nb_val": null, "close": 1.26, "pct_chg": -1.18, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -4.9, "rs_status": "RS領先創高", "bias_50": 4.39, "bias_200": -15.2, "vol_ratio": 0.08, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "0857.HK", "name": "PETROCHINA (中國石油股份)", "nb_val": null, "close": 9.34, "pct_chg": 0.11, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": 1.2, "rs_status": "RS走弱", "bias_50": -6.24, "bias_200": -4.73, "vol_ratio": 0.08, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2382.HK", "name": "SUNNY OPTICAL (舜宇光學科技)", "nb_val": null, "close": 60.95, "pct_chg": -2.56, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": 0.6, "rs_status": "RS走弱", "bias_50": -2.87, "bias_200": -3.2, "vol_ratio": 0.08, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1686.HK", "name": "SUNEVISION (新意網集團)", "nb_val": null, "close": 4.05, "pct_chg": -3.23, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.0, "rs_status": "RS走弱", "bias_50": -12.79, "bias_200": -22.91, "vol_ratio": 0.05, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1928.HK", "name": "SANDS CHINA LTD (金沙中國有限公司)", "nb_val": null, "close": 10.15, "pct_chg": -1.36, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -4.8, "rs_status": "RS強勢領先", "bias_50": -6.14, "bias_200": -24.31, "vol_ratio": 0.05, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "6618.HK", "name": "JD HEALTH (京東健康)", "nb_val": null, "close": 35.36, "pct_chg": -0.84, "stage": "Stage 4 弱勢整理", "momentum_tag": "平穩築底", "slope_200": -6.1, "rs_status": "RS強勢領先", "bias_50": -4.77, "bias_200": -12.6, "vol_ratio": 0.05, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2880.HK", "name": "LIAONING PORT CO., LTD.", "nb_val": null, "close": 0.69, "pct_chg": -0.72, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -2.1, "rs_status": "RS領先創高", "bias_50": 2.86, "bias_200": -6.93, "vol_ratio": 0.03, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "1065.HK", "name": "TIANJIN CAPITAL ENVIRONMENTAL PROTECTION GROUP COMPANY LIMITED", "nb_val": null, "close": 3.86, "pct_chg": -1.03, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -0.6, "rs_status": "RS領先創高", "bias_50": 3.44, "bias_200": -0.08, "vol_ratio": 0.02, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}, {"ticker": "2588.HK", "name": "BOC AVIATION LIMITED", "nb_val": null, "close": 78.5, "pct_chg": -1.81, "stage": "Stage 4 弱勢整理", "momentum_tag": "早期反轉", "slope_200": -0.1, "rs_status": "RS強勢領先", "bias_50": 5.02, "bias_200": 4.72, "vol_ratio": 0.02, "vol_tag": "量能偏弱", "gap": "無", "advice": "【非多頭結構／觀望】均線未呈多頭排列，按兄先弟後原則暫不開倉。"}];
+    let currentFilter = 'Stage 2A';
 
-  let dashboardData = null;
-  let currentTab = "all";
-  let filterResonance = false;
-  let filterGoldenEntry = false;
-  let filterFakeBreakout = false;
-  let searchQuery = "";
-
-  async function initDashboard() {
-    renderChecklist();
-    const candidates = ["./scan_results.json", "./data.json"];
-    let loadedFile = null;
-
-    for (const file of candidates) {
-      try {
-        const res = await fetch(`${file}?t=${Date.now()}`, { cache: "no-store" });
-        if (res.ok) {
-          const parsed = await res.json();
-          if (parsed && Array.isArray(parsed.stocks) && parsed.stocks.length > 0) {
-            dashboardData = parsed;
-            loadedFile = file.replace("./", "");
-            break;
-          }
-        }
-      } catch (e) {}
+    // 若當日無 Stage 2A 標的，自動預設顯示全部
+    if (RAW_DATA.filter(r => r.stage.startsWith('Stage 2A')).length === 0) {
+      currentFilter = 'ALL';
     }
 
-    if (!dashboardData) {
-      document.getElementById("dataSourceBadge").textContent = "數據源：未找到實盤 JSON";
-      document.getElementById("poolCount").textContent = "股票池：0 隻";
-      document.getElementById("updateTime").textContent = "更新時間：待執行掃描";
-      document.getElementById("stockTableBody").innerHTML = `
-        <tr>
-          <td colspan="10" style="text-align:center;padding:28px;color:#f59e0b;line-height:1.8;">
-            <strong>尚未讀取到實盤掃描數據（scan_results.json）</strong><br/>
-            <span style="color:#94a3b8;font-size:0.84rem;">
-              請先至 GitHub Actions 手動運行一次工作流，待 Commit 完成約 30 秒後按 Ctrl+F5 重新整理頁面。
-            </span>
-          </td>
-        </tr>`;
-      return;
-    }
-
-    document.getElementById("dataSourceBadge").textContent = `數據源：${loadedFile}（實盤）`;
-    renderMacro();
-    renderTable();
-  }
-
-  function getFilteredStocks() {
-    if (!dashboardData || !Array.isArray(dashboardData.stocks)) return [];
-    return dashboardData.stocks.filter(s => {
-      const tags = s.tags || [];
-      if (currentTab !== "all" && !tags.includes(currentTab)) return false;
-      if (filterResonance && !s.is_golden_resonance) return false;
-      if (filterGoldenEntry && !s.is_golden_entry) return false;
-      if (filterFakeBreakout && s.is_fake_risk) return false;
-      if (searchQuery) {
-        const q = searchQuery.toLowerCase();
-        const hay = `${s.symbol} ${s.name} ${s.sector || ""}`.toLowerCase();
-        if (!hay.includes(q)) return false;
-      }
-      return true;
-    });
-  }
-
-  function renderMacro() {
-    const { updated_at, universe_count, macro, stocks } = dashboardData;
-    document.getElementById("poolCount").textContent = `股票池：${universe_count || stocks.length} 隻`;
-    document.getElementById("updateTime").textContent = `更新時間：${updated_at || "-"}`;
-
-    if (macro) {
-      document.getElementById("hsiPrice").textContent = macro.hsi_price || "-";
-      document.getElementById("hsiStage").textContent = macro.hsi_stage || "-";
-      document.getElementById("hsiAdvice").textContent = macro.hsi_advice || "-";
-
-      document.getElementById("hstechPrice").textContent = macro.hstech_price || "-";
-      document.getElementById("hstechRsStatus").textContent = macro.hstech_rs || "-";
-      document.getElementById("hstechAdvice").textContent = macro.hstech_advice || "-";
-    }
-
-    const total = stocks.length || 1;
-    const bullCount = stocks.filter(s => (s.tags || []).includes("stage2") || (s.tags || []).includes("stage2a")).length;
-    const bearCount = stocks.filter(s => (s.tags || []).includes("stage4")).length;
-    const bullPct = Math.round((bullCount / total) * 100);
-    const bearPct = Math.round((bearCount / total) * 100);
-
-    document.getElementById("breadthSummary").innerHTML =
-      `<span class="text-up">多頭 ${bullPct}%</span> · <span class="text-down">空頭 ${bearPct}%</span>`;
-    document.getElementById("breadthRatioText").textContent = `多頭 ${bullCount} 隻 / 空頭 ${bearCount} 隻`;
-    document.getElementById("bullBar").style.width = `${bullPct}%`;
-    document.getElementById("bearBar").style.width = `${bearPct}%`;
-  }
-
-  function renderTable() {
-    if (!dashboardData) return;
-    const tbody = document.getElementById("stockTableBody");
-    const filtered = getFilteredStocks();
-
-    if (filtered.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:24px;color:#94a3b8;">目前篩選條件下無符合標的，請嘗試放寬過濾開關。</td></tr>`;
-      return;
-    }
-
-    tbody.innerHTML = filtered.map(s => {
-      const pct = Number(s.pct_change || 0);
-      const pctClass = pct >= 0 ? "text-up" : "text-down";
-      const pctSign = pct >= 0 ? "+" : "";
-
-      const resBadgeClass =
-        s.resonance_tier === "黃金共振" ? "badge-up" :
-        s.resonance_tier === "早期先鋒" ? "badge-info" :
-        s.resonance_tier === "補漲落後" ? "badge-warn" : "badge-down";
-
-      const bias50 = Number(s.bias_50d || 0);
-      const bias200 = Number(s.bias_200d || 0);
-      const volRatio = Number(s.vol_ratio || 0);
-
-      const bias50Class = bias50 >= 0 ? "text-up" : "text-down";
-      const bias50Tag =
-        (bias50 >= 2 && bias50 <= 8) ? `<div class="text-up" style="font-size:0.74rem;">黃金起漲區</div>` :
-        (bias50 > 18) ? `<div class="text-warn" style="font-size:0.74rem;">極端乖離警戒</div>` :
-        (bias50 > 12) ? `<div class="text-warn" style="font-size:0.74rem;">短線超買勿追</div>` : "";
-
-      const volTag =
-        (volRatio >= 1.5 && volRatio <= 3.5) ? `<div class="text-up" style="font-size:0.74rem;">黃金放量</div>` :
-        (volRatio > 5.0) ? `<div class="text-warn" style="font-size:0.74rem;">天量警戒</div>` :
-        (volRatio < 1.2) ? `<div class="text-muted" style="font-size:0.74rem;">量能偏弱</div>` : "";
-
-      const nbStr = s.nb_status || "北水持平";
-      const nbBadge =
-        nbStr.includes("淨買") ? `<span class="badge badge-up">${nbStr}</span>` :
-        nbStr.includes("淨賣") || nbStr.includes("淨流出") ? `<span class="badge badge-down">${nbStr}</span>` :
-        `<span class="text-muted">${nbStr}</span>`;
-
-      return `
-        <tr>
-          <td>
-            <div style="font-weight:700;">${s.symbol}</div>
-            <div class="text-muted">${s.name}</div>
-          </td>
-          <td>
-            <div style="margin-bottom:3px;">${s.sector || "港股通標的"}</div>
-            ${nbBadge}
-          </td>
-          <td>
-            <div style="font-weight:700;">${Number(s.close || 0).toFixed(2)}</div>
-            <div class="${pctClass}" style="font-size:0.78rem;">${pctSign}${pct.toFixed(2)}%</div>
-          </td>
-          <td><span style="font-weight:600;white-space:nowrap;">${s.stage}</span></td>
-          <td>
-            <span class="badge ${resBadgeClass}">${s.resonance_tier || "-"}</span>
-            <div class="text-muted" style="margin-top:3px;">${s.slope_rs_label || ""}</div>
-          </td>
-          <td>
-            <div class="${bias50Class}">${bias50 >= 0 ? "+" : ""}${bias50.toFixed(2)}%</div>
-            ${bias50Tag}
-          </td>
-          <td class="${bias200 >= 0 ? "text-up" : "text-down"}">
-            ${bias200 >= 0 ? "+" : ""}${bias200.toFixed(2)}%
-          </td>
-          <td>
-            <div style="font-weight:600;">${volRatio.toFixed(2)}x</div>
-            ${volTag}
-          </td>
-          <td style="white-space:nowrap;">${s.gap || "無"}</td>
-          <td class="advice-cell">${s.advice || ""}</td>
-        </tr>
-      `;
-    }).join("");
-  }
-
-  function exportToExcel(onlyFiltered = true) {
-    if (!dashboardData || !Array.isArray(dashboardData.stocks)) {
-      alert("尚未載入掃描數據，無法匯出。");
-      return;
-    }
-
-    const targetList = onlyFiltered ? getFilteredStocks() : dashboardData.stocks;
-    if (targetList.length === 0) {
-      alert("目前篩選條件下沒有符合的股票可匯出。");
-      return;
-    }
-
-    const dateTag = (dashboardData.updated_at || new Date().toISOString())
-      .slice(0, 10)
-      .replace(/[^0-9-]/g, "");
-    const modeLabel = onlyFiltered ? "篩選結果" : "全部港股通";
-    const fileName = `港股通四階段掃描_${modeLabel}_${dateTag}.xlsx`;
-
-    // 整理明細工作表（保留純數字格式，方便 Excel 直接排序與篩選）
-    const rows = targetList.map(s => ({
-      "代號": s.symbol,
-      "股票名稱": s.name,
-      "所屬賽道": s.sector || "港股通標的",
-      "北水動向(3日)": s.nb_status || "北水持平",
-      "收盤價(HK$)": Number(s.close || 0),
-      "漲跌幅(%)": Number(s.pct_change || 0),
-      "四階段判定": s.stage,
-      "共振定性": s.resonance_tier || "-",
-      "200D斜率與RS": s.slope_rs_label || "",
-      "50日線乖離(%)": Number(s.bias_50d || 0),
-      "200日線乖離(%)": Number(s.bias_200d || 0),
-      "量比(20D)": Number(s.vol_ratio || 0),
-      "未補缺口": s.gap || "無",
-      "黃金起漲區": s.is_golden_entry ? "是" : "否",
-      "假突破警戒": s.is_fake_risk ? "是" : "否",
-      "實戰操作與風控建議": s.advice || ""
-    }));
-
-    // 若 SheetJS CDN 正常載入，生成標準多工作表 .xlsx
-    if (typeof XLSX !== "undefined") {
-      const wb = XLSX.utils.book_new();
-      const wsStocks = XLSX.utils.json_to_sheet(rows);
-
-      // 設定合理欄寬
-      wsStocks["!cols"] = [
-        { wch: 11 }, // 代號
-        { wch: 16 }, // 股票名稱
-        { wch: 16 }, // 所屬賽道
-        { wch: 18 }, // 北水動向
-        { wch: 13 }, // 收盤價
-        { wch: 11 }, // 漲跌幅
-        { wch: 22 }, // 四階段判定
-        { wch: 12 }, // 共振定性
-        { wch: 28 }, // 200D斜率與RS
-        { wch: 14 }, // 50日線乖離
-        { wch: 15 }, // 200日線乖離
-        { wch: 11 }, // 量比
-        { wch: 18 }, // 未補缺口
-        { wch: 11 }, // 黃金起漲區
-        { wch: 11 }, // 假突破警戒
-        { wch: 52 }  // 實戰建議
-      ];
-      XLSX.utils.book_append_sheet(wb, wsStocks, "個股掃描明細");
-
-      // 第二個工作表：大盤與市場廣度快照
-      const m = dashboardData.macro || {};
-      const total = dashboardData.stocks.length || 1;
-      const bullCount = dashboardData.stocks.filter(s => (s.tags || []).includes("stage2") || (s.tags || []).includes("stage2a")).length;
-      const bearCount = dashboardData.stocks.filter(s => (s.tags || []).includes("stage4")).length;
-
-      const macroRows = [
-        { "指標項目": "數據更新時間", "數值 / 狀態": dashboardData.updated_at || "-", "實戰環境評估": "" },
-        { "指標項目": "匯出範圍", "數值 / 狀態": `${modeLabel}（共 ${targetList.length} 隻）`, "實戰環境評估": "" },
-        { "指標項目": "大盤基準 (2800.HK)", "數值 / 狀態": `${m.hsi_price || "-"} | ${m.hsi_stage || "-"}`, "實戰環境評估": m.hsi_advice || "" },
-        { "指標項目": "科技板塊 (3033.HK)", "數值 / 狀態": `${m.hstech_price || "-"} | ${m.hstech_rs || "-"}`, "實戰環境評估": m.hstech_advice || "" },
-        { "指標項目": "港股通市場廣度", "數值 / 狀態": `多頭 ${Math.round(bullCount / total * 100)}% (${bullCount}隻) / 空頭 ${Math.round(bearCount / total * 100)}% (${bearCount}隻)`, "實戰環境評估": "多頭佔比擴大代表升勢具廣泛資金支撐" }
-      ];
-      const wsMacro = XLSX.utils.json_to_sheet(macroRows);
-      wsMacro["!cols"] = [{ wch: 22 }, { wch: 36 }, { wch: 56 }];
-      XLSX.utils.book_append_sheet(wb, wsMacro, "大盤與市場廣度");
-
-      XLSX.writeFile(wb, fileName);
-      return;
-    }
-
-    // 備援方案：若 CDN 被阻擋，自動退回下載帶 BOM 的 UTF-8 CSV（Excel 可直接正常開啟不亂碼）
-    const headers = Object.keys(rows[0]);
-    const csvLines = [
-      headers.join(","),
-      ...rows.map(r =>
-        headers.map(h => `"${String(r[h]).replace(/"/g, '""')}"`).join(",")
-      )
-    ];
-    const blob = new Blob(["\uFEFF" + csvLines.join("\n")], { type: "text/csv;charset=utf-8;" });
-    const link = document.createElement("a");
-    link.href = URL.createObjectURL(blob);
-    link.download = fileName.replace(".xlsx", ".csv");
-    link.click();
-  }
-
-  function renderChecklist() {
-    const container = document.getElementById("checklistContainer");
-    const saved = JSON.parse(localStorage.getItem("hk_weinstein_checklist") || "{}");
-
-    container.innerHTML = CHECKLIST_ITEMS.map((text, idx) => {
-      const checked = !!saved[idx];
-      return `
-        <label class="check-item ${checked ? "done" : ""}">
-          <input type="checkbox" data-idx="${idx}" ${checked ? "checked" : ""} />
-          <span>${text}</span>
-        </label>
-      `;
-    }).join("");
-
-    container.querySelectorAll("input[type='checkbox']").forEach(cb => {
-      cb.addEventListener("change", (e) => {
-        const idx = e.target.dataset.idx;
-        saved[idx] = e.target.checked;
-        localStorage.setItem("hk_weinstein_checklist", JSON.stringify(saved));
-        e.target.closest(".check-item").classList.toggle("done", e.target.checked);
+    function syncActiveTab() {
+      document.querySelectorAll('.tab').forEach(btn => {
+        btn.classList.toggle('active', btn.dataset.filter === currentFilter);
       });
-    });
-  }
+    }
 
-  document.getElementById("tabContainer").addEventListener("click", (e) => {
-    if (!e.target.classList.contains("tab-btn")) return;
-    document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
-    e.target.classList.add("active");
-    currentTab = e.target.dataset.filter;
+    function setFilter(filterVal, btn) {
+      currentFilter = filterVal;
+      syncActiveTab();
+      renderTable();
+    }
+
+    function getFilteredData() {
+      const kw = document.getElementById('searchInput').value.trim().toLowerCase();
+      return RAW_DATA.filter(row => {
+        const matchStage = currentFilter === 'ALL' || row.stage.startsWith(currentFilter);
+        const matchKw = !kw || row.ticker.toLowerCase().includes(kw) || row.name.toLowerCase().includes(kw);
+        return matchStage && matchKw;
+      });
+    }
+
+    function formatPct(val) {
+      if (val > 0) return `<span class="up">+${val.toFixed(2)}%</span>`;
+      if (val < 0) return `<span class="down">${val.toFixed(2)}%</span>`;
+      return `<span class="neutral">0.00%</span>`;
+    }
+
+    function renderTable() {
+      const rows = getFilteredData();
+      const tbody = document.getElementById('tableBody');
+      if (rows.length === 0) {
+        tbody.innerHTML = `<tr><td colspan="10" style="text-align:center; padding:28px; color:#94a3b8;">目前篩選條件下暫無符合標的</td></tr>`;
+        return;
+      }
+
+      tbody.innerHTML = rows.map(r => {
+        let nbHtml = `<span class="badge b-nb-flat">北水持平/待更新</span>`;
+        if (r.nb_val !== null && r.nb_val !== undefined) {
+          if (r.nb_val > 0) nbHtml = `<span class="badge b-nb-in">北水淨買 +${r.nb_val.toFixed(1)}M</span>`;
+          else if (r.nb_val < 0) nbHtml = `<span class="badge b-nb-out">北水淨賣 ${r.nb_val.toFixed(1)}M</span>`;
+        }
+
+        let stageBadge = `<span class="badge b-stage-other">${r.stage}</span>`;
+        if (r.stage.startsWith('Stage 2A')) stageBadge = `<span class="badge b-stage-2a">🚀 ${r.stage}</span>`;
+        else if (r.stage.startsWith('Stage 1B')) stageBadge = `<span class="badge b-stage-1b">🔍 ${r.stage}</span>`;
+        else if (r.stage.startsWith('Stage 2B')) stageBadge = `<span class="badge b-stage-2b">📈 ${r.stage}</span>`;
+
+        let volBadgeClass = 'b-vol-weak';
+        if (r.vol_tag === '健康放量') volBadgeClass = 'b-vol-ok';
+        else if (r.vol_tag === '天量脈衝' || r.vol_tag === '放量活躍') volBadgeClass = 'b-vol-warn';
+
+        const chgClass = r.pct_chg > 0 ? 'up' : (r.pct_chg < 0 ? 'down' : 'neutral');
+        const chgSign = r.pct_chg > 0 ? '+' : '';
+        const slopeSign = r.slope_200 > 0 ? '+' : '';
+
+        return `
+          <tr>
+            <td>
+              <div class="tk-code">${r.ticker}</div>
+              <div class="tk-name">${r.name}</div>
+            </td>
+            <td>
+              <div><span class="badge b-ggt">港股通標的</span></div>
+              <div>${nbHtml}</div>
+            </td>
+            <td>
+              <div style="font-weight:700; font-size:0.95rem;">${r.close.toFixed(2)}</div>
+              <div class="${chgClass}" style="font-size:0.8rem;">${chgSign}${r.pct_chg.toFixed(2)}%</div>
+            </td>
+            <td>${stageBadge}</td>
+            <td>
+              <div><span class="badge b-mom">${r.momentum_tag}</span></div>
+              <div style="font-size:0.8rem; color:#cbd5e1;">200D(${slopeSign}${r.slope_200.toFixed(1)}%) · ${r.rs_status}</div>
+            </td>
+            <td>${formatPct(r.bias_50)}</td>
+            <td>${formatPct(r.bias_200)}</td>
+            <td>
+              <div style="font-weight:700;">${r.vol_ratio.toFixed(2)}x</div>
+              <div><span class="badge ${volBadgeClass}">${r.vol_tag}</span></div>
+            </td>
+            <td style="color:#94a3b8; font-size:0.82rem;">${r.gap}</td>
+            <td class="advice-cell">${r.advice}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function exportExcel(filteredOnly) {
+      const target = filteredOnly ? getFilteredData() : RAW_DATA;
+      const formatted = target.map(r => ({
+        "代號": r.ticker,
+        "名稱": r.name,
+        "北水淨買賣(M)": r.nb_val !== null ? r.nb_val : "持平",
+        "收盤價(HK$)": r.close,
+        "漲跌幅(%)": r.pct_chg,
+        "四階段判定": r.stage,
+        "200D斜率(%)": r.slope_200,
+        "RS強度": r.rs_status,
+        "50日線乖離(%)": r.bias_50,
+        "200日線乖離(%)": r.bias_200,
+        "量比(20D)": r.vol_ratio,
+        "量能狀態": r.vol_tag,
+        "未補缺口": r.gap,
+        "買賣條件與風控建議": r.advice
+      }));
+
+      if (typeof XLSX !== 'undefined') {
+        const ws = XLSX.utils.json_to_sheet(formatted);
+        const wb = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(wb, ws, "港股通四階段掃描");
+        const suffix = filteredOnly ? "篩選" : "全部";
+        XLSX.writeFile(wb, `港股通四階段監察_${suffix}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+      } else {
+        alert("Excel 匯出元件載入中，請稍後再試。");
+      }
+    }
+
+    syncActiveTab();
     renderTable();
-  });
-
-  document.getElementById("toggleResonance").addEventListener("click", function () {
-    filterResonance = !filterResonance;
-    this.classList.toggle("checked", filterResonance);
-    renderTable();
-  });
-
-  document.getElementById("toggleGoldenEntry").addEventListener("click", function () {
-    filterGoldenEntry = !filterGoldenEntry;
-    this.classList.toggle("checked", filterGoldenEntry);
-    renderTable();
-  });
-
-  document.getElementById("toggleFilterFake").addEventListener("click", function () {
-    filterFakeBreakout = !filterFakeBreakout;
-    this.classList.toggle("checked", filterFakeBreakout);
-    renderTable();
-  });
-
-  document.getElementById("searchInput").addEventListener("input", (e) => {
-    searchQuery = e.target.value.trim();
-    renderTable();
-  });
-
-  document.getElementById("exportFilteredBtn").addEventListener("click", () => exportToExcel(true));
-  document.getElementById("exportAllBtn").addEventListener("click", () => exportToExcel(false));
-
-  document.getElementById("resetChecklistBtn").addEventListener("click", () => {
-    localStorage.removeItem("hk_weinstein_checklist");
-    renderChecklist();
-  });
-
-  initDashboard();
-</script>
+  </script>
 </body>
 </html>
