@@ -32,7 +32,7 @@ DISCIPLINE_CONFIG = {
     "vol_blowoff_min": 5.0,      # 天量派發警戒線 (倍)
 }
 
-LOCAL_UNIVERSE_FILE = "ggt_list.csv"
+LOCAL_UNIVERSE_FILE = "ggt_list.txt"
 
 # 當本地名單與外部名單源皆不可用時的港股通核心備援池
 FALLBACK_GGT_STOCKS = [
@@ -134,7 +134,7 @@ def normalize_hk_ticker(raw_code: str) -> str:
 # 2. 獲取港股通成分股名單與北水（南向資金）淨買賣數據
 # ==============================================================================
 def _load_local_ggt_csv(filepath: str = LOCAL_UNIVERSE_FILE) -> List[Tuple[str, str]]:
-    """讀取倉庫內的靜態港股通名單檔 (ggt_list.csv)，完全不受外部網站封鎖影響"""
+    """讀取倉庫內的靜態港股通名單檔 (ggt_list.txt)，支援逗號、Tab、空格分隔或純代號格式"""
     if not os.path.exists(filepath):
         return []
 
@@ -142,15 +142,17 @@ def _load_local_ggt_csv(filepath: str = LOCAL_UNIVERSE_FILE) -> List[Tuple[str, 
     seen = set()
     try:
         with open(filepath, "r", encoding="utf-8-sig") as f:
-            reader = csv.reader(f)
-            for row in reader:
-                if not row or len(row) < 1:
+            for line in f:
+                raw_line = line.strip()
+                if not raw_line or raw_line.startswith("#"):
                     continue
-                raw_tk = row[0].strip()
+                # 支援逗號、Tab 或多個空格分隔
+                parts = re.split(r'[,\t]+|\s{2,}|\s+', raw_line, maxsplit=1)
+                raw_tk = parts[0].strip().strip('"')
                 if not raw_tk or raw_tk.lower() in ("code", "ticker", "代號", "代碼"):
                     continue
                 tk = normalize_hk_ticker(raw_tk)
-                nm = row[1].strip() if len(row) >= 2 and row[1].strip() else tk
+                nm = parts[1].strip().strip('"') if len(parts) >= 2 and parts[1].strip() else tk
                 if tk and tk not in seen:
                     seen.add(tk)
                     items.append((tk, nm))
@@ -158,6 +160,7 @@ def _load_local_ggt_csv(filepath: str = LOCAL_UNIVERSE_FILE) -> List[Tuple[str, 
         print(f"[WARN] 讀取本地名單檔 {filepath} 失敗: {e}")
 
     return items
+
 
 
 def _fetch_hkex_official_ggt() -> List[Tuple[str, str]]:
